@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Ertan Ağaoğlu | Portfolio</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+@page{size:Letter;margin:0}
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--accent:#156082;--text:#1a1a1a;--text2:#4a4a4a;--muted:#8a8a8a;--border:#e0e0de;--bg2:#f5f5f2}
+body{font-family:'Inter',sans-serif;color:var(--text);font-size:9.6pt;line-height:1.55;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{width:8.5in;height:11in;padding:.6in .65in .55in;position:relative;overflow:hidden;page-break-after:always;display:flex;flex-direction:column}
+.page:last-child{page-break-after:auto}
+.serif{font-family:'DM Serif Display',serif;font-weight:400}
+h2{font-family:'DM Serif Display',serif;font-weight:400;font-size:24pt;line-height:1.1;margin-bottom:.12in}
+h3{font-family:'DM Serif Display',serif;font-weight:400;font-size:16pt;line-height:1.15;margin-bottom:.08in}
+.over{font-size:7pt;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:600;margin-bottom:.06in}
+p{color:var(--text2);margin-bottom:.09in}
+.tags{font-size:7.6pt;color:var(--accent);font-weight:500;margin:.06in 0 .1in}
+a{color:var(--accent);text-decoration:none;font-weight:500}
+.link{font-size:8pt}
+img{display:block;width:100%;border-radius:4px;border:1px solid var(--border)}
+.cap{font-size:7pt;color:var(--muted);margin-top:.04in}
+.hdr{position:absolute;top:.3in;left:.65in;right:.65in;display:flex;justify-content:space-between;font-size:6.8pt;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.ftr{position:absolute;bottom:.28in;left:.65in;right:.65in;display:flex;justify-content:space-between;font-size:6.8pt;color:var(--muted);border-top:1px solid var(--border);padding-top:.06in}
+.rule{width:.5in;height:2px;background:var(--accent);margin:.04in 0 .16in}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:.14in}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:.12in}
+.block{margin-bottom:.2in}
+/* cover */
+.cover{padding:0}
+.cover .hero{height:5.6in;background:url('../portfolio/hero.jpg') center 60%/cover;position:relative}
+.cover .hero::after{content:'';position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,.75),rgba(0,0,0,.1) 60%)}
+.cover .hero-text{position:absolute;left:.65in;bottom:.45in;right:.65in;z-index:1;color:#fff}
+.cover .hero-text .over{color:#8fcbe6}
+.cover h1{font-family:'DM Serif Display',serif;font-weight:400;font-size:46pt;line-height:1}
+.cover .sub{font-size:12pt;font-weight:300;opacity:.92;margin-top:.1in}
+.cover .body{padding:.45in .65in .4in;display:grid;grid-template-columns:1.25fr 1fr;gap:.45in;flex:1}
+.toc{list-style:none;border-top:1px solid var(--border)}
+.toc li{display:flex;justify-content:space-between;padding:.07in 0;border-bottom:1px solid var(--border);font-size:9pt}
+.toc li span:last-child{color:var(--muted)}
+.contact{font-size:8.6pt;line-height:1.9;color:var(--text2)}
+.contact b{color:var(--text);font-weight:600;display:inline-block;width:.85in}
+.callout{background:var(--bg2);border-left:3px solid var(--accent);padding:.12in .16in;border-radius:0 4px 4px 0;margin:.06in 0 .12in}
+.callout ul{padding-left:.16in;color:var(--text2)}
+.callout li{margin-bottom:.04in}
+.award{display:inline-block;background:var(--accent);color:#fff;font-size:7pt;font-weight:600;letter-spacing:.08em;text-transform:uppercase;padding:.04in .1in;border-radius:20px;margin-bottom:.1in}
+</style></head><body>
+
+<!-- COVER -->
+<section class="page cover">
+  <div class="hero"><div class="hero-text">
+    <div class="over">Apps, Dashboards &amp; Data Stories</div>
+    <h1>Ertan Ağaoğlu</h1>
+    <div class="sub">Portfolio · Communication &amp; AI Researcher, Social Media Analyst</div>
+  </div></div>
+  <div class="body">
+    <div>
+      <div class="over">About</div>
+      <p>I am a communication researcher exploring how people perceive, trust, and are persuaded by artificial intelligence. This portfolio collects apps, dashboards, and visualizations that turn data into clear stories, along with my work in AI, from chatbots used in experiments and classrooms to biometric testing of campaign materials.</p>
+      <p>I bring broad methodological experience across experiments, surveys, biometric tools, computational methods, and social media analytics, applied in both academic research and client facing projects.</p>
+      <div class="contact" style="margin-top:.16in">
+        <div><b>Email</b>eagaoglu@email.sc.edu</div>
+        <div><b>Website</b><a href="https://ertanagaoglu.com">ertanagaoglu.com</a></div>
+        <div><b>LinkedIn</b><a href="https://www.linkedin.com/in/ertanagaoglu/">linkedin.com/in/ertanagaoglu</a></div>
+        <div><b>Scholar</b><a href="https://scholar.google.com/citations?user=BY0EhgkAAAAJ&hl=en">Google Scholar profile</a></div>
+      </div>
+    </div>
+    <div>
+      <div class="over">Contents</div>
+      <ul class="toc">
+        <li><span>College Sports Social Pulse™</span><span>02</span></li>
+        <li><span>SMIL Board: Keyword News Tracker</span><span>02</span></li>
+        <li><span>Client Work, Social Media Insights Lab</span><span>03</span></li>
+        <li><span>Health Bot (Dissertation)</span><span>04</span></li>
+        <li><span>AI Chatbots for Learning &amp; Research</span><span>05</span></li>
+        <li><span>Biometrics: Eye Tracking Heatmaps</span><span>06</span></li>
+        <li><span>The AI Knowledge Divide</span><span>07</span></li>
+        <li><span>Tools &amp; Skills</span><span>08</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- SOCIAL MEDIA ANALYTICS -->
+<section class="page">
+  <div class="hdr"><span>Ertan Ağaoğlu · Portfolio</span><span>Social Media Analytics</span></div>
+  <div class="block">
+    <div class="over">Python · Social Listening API</div>
+    <h3>College Sports Social Pulse™</h3>
+    <p>Sports Social Pulse™ is a University of South Carolina College of Information and Communications initiative that turns millions of social media conversations into actionable intelligence for media organizations, athletic departments, conferences, sponsors, and brands. I developed the software behind it for the USC Social Media Insights Lab: an app that ranks college sports teams, players, and coaches by virality.</p>
+    <p>The app pulls mentions, engagement, and sentiment from a social listening platform and combines them into a single virality score from 0 to 100. Schools are ranked within their own conference, while players and coaches are ranked across the league. The lab can adjust what gets tracked and how it is scored, and export results for further analysis.</p>
+    <div class="tags">Python · Data aggregation · OAuth 2.0 API integration · Entity resolution · Configurable analytics dashboards</div>
+    <div class="grid2">
+      <div><img src="../portfolio/sports-social-pulse.webp"><div class="cap">Weekly Sports Social Pulse™ rankings</div></div>
+      <div><img src="../portfolio/cssp-aggregator.webp"><div class="cap">Aggregator app behind the rankings</div></div>
+    </div>
+    <div class="link" style="margin-top:.08in"><a href="https://collegesportssocialpulse.com">collegesportssocialpulse.com →</a></div>
+  </div>
+  <div class="block">
+    <div class="over">Streamlit · Plotly · VADER · NewsAPI</div>
+    <h3>SMIL Board: Keyword News Tracker</h3>
+    <p>A real time news analytics dashboard that tracks media coverage of any topic. Keywords are set in an admin panel, and the app pulls matching articles from NewsAPI and FreeNews APIs, deduplicates records, and displays sentiment analysis, emerging topics, word clouds, and geographic coverage metrics. Features include dynamic headline rotation, VADER sentiment scoring, and country and US state level choropleth maps, in a digital signage layout optimized for 3072×864 displays.</p>
+    <div class="tags">Python · Real time API integration · Multi page Streamlit apps · Configurable analytics dashboards</div>
+    <img src="../portfolio/smil-board.webp">
+    <div class="link" style="margin-top:.08in"><a href="https://ertanagaoglu.com/portfolio/smil-board-demo.html">View live demo →</a></div>
+  </div>
+  <div class="ftr"><span>ertanagaoglu.com</span><span>02</span></div>
+</section>
+
+<!-- CLIENT WORK -->
+<section class="page">
+  <div class="hdr"><span>Ertan Ağaoğlu · Portfolio</span><span>Client Work</span></div>
+  <div class="over">Social Media Insights Lab</div>
+  <h2>Client Work</h2><div class="rule"></div>
+  <p>At the Social Media Insights Lab, I conduct social media and audience analyses for external clients, from pharmaceutical companies to media agencies, as well as for internal projects at the University of South Carolina. I translate complex data into clear reports for clients and stakeholders, and streamline the lab’s work through scripts and applications the team uses to scrape and analyze social media data.</p>
+  <p>As a member of the College Sports Social Pulse™ team, I have played a key role in developing and refining the statistical methodology behind the Pulse, and built the computational system that turns the underlying data into the weekly rankings.</p>
+  <div class="tags">Sprinklr · Netbase Quid · Brandwatch · ViralMoment · Python</div>
+  <img src="../portfolio/analytics-audience.webp" style="margin-bottom:.14in">
+  <div class="grid2" style="margin-bottom:.14in">
+    <img src="../portfolio/analytics-topics.webp">
+    <img src="../portfolio/analytics-demographics.webp">
+  </div>
+  <div class="grid2"><img src="../portfolio/analytics-breakdown.webp"><div class="cap" style="align-self:end">Sample report slides: audience profile, topic mapping, demographics, and volume breakdown.</div></div>
+  <div class="ftr"><span>ertanagaoglu.com</span><span>03</span></div>
+</section>
+
+<!-- HEALTH BOT -->
+<section class="page">
+  <div class="hdr"><span>Ertan Ağaoğlu · Portfolio</span><span>AI Chatbots</span></div>
+  <div class="over">Experimental stimuli · XAI · Dissertation</div>
+  <h2>Health Bot</h2><div class="rule"></div>
+  <p>For my dissertation, I built a health chatbot to test how explanation quality and emotional language shape users’ perceptions of AI health advice. It runs as a custom web app with OpenAI integration. Each reply is paired with a separate AI generated explanation, and a researcher dashboard logs every conversation and links it to participants’ survey responses.</p>
+  <p>Every conversation follows a scripted flow rather than free chat, so content stays identical across experimental conditions. A settings page lets me adjust the model, prompts, tone, explanation style, and conversation length without touching code. The app also records real time behavioral measures such as words typed, time spent, link copying, and return visits.</p>
+  <div class="tags">Explainable AI · Conversational design · LLM integration · Prompt design · Experimental research</div>
+  <div class="grid3" style="margin-bottom:.14in">
+    <div><img src="../portfolio/health-bot-neutral.webp"><div class="cap">Neutral condition</div></div>
+    <div><img src="../portfolio/health-bot-emotional.webp"><div class="cap">Emotional condition</div></div>
+    <div><img src="../portfolio/health-bot-finish.webp"><div class="cap">Conversation end</div></div>
+  </div>
+  <div class="grid2">
+    <div><img src="../portfolio/health-bot-script.webp"><div class="cap">Scripted flow editor</div></div>
+    <div><img src="../portfolio/health-bot-admin-stats.webp"><div class="cap">Researcher dashboard</div></div>
+  </div>
+  <div class="ftr"><span>ertanagaoglu.com</span><span>04</span></div>
+</section>
+
+<!-- CHATBOTS -->
+<section class="page">
+  <div class="hdr"><span>Ertan Ağaoğlu · Portfolio</span><span>AI Chatbots</span></div>
+  <div class="block">
+    <div class="over">Teaching · JOUR 312</div>
+    <h3>AI Chatbot for Learning</h3>
+    <p>In International Mass Communication (JOUR 312), students choose a country to research in detail, focusing on its laws, media culture, and regional or global influence. Before writing their papers, they interact with a chatbot prompted to provide structured information about the country, along with possible theories they can integrate into their work.</p>
+    <img src="../portfolio/chatbot-learning.webp" style="width:46%">
+  </div>
+  <div class="block">
+    <div class="over">Experimental Stimuli · Mental Health</div>
+    <h3>Chatbot as Experimental Stimuli</h3>
+    <p>For an experiment with my advisor, Dr. Linwan Wu, I built a chatbot to test how design features shape users’ perceptions and wellbeing. It runs on uChat and Chatwoot with OpenAI integration and gives users structured, supportive answers in real time.</p>
+    <div class="tags">Conversational design · OpenAI API integration · Prompt design · Experimental research</div>
+    <img src="../portfolio/chatbot-experiment.webp" style="width:82%"><div class="cap">uChat flow builder showing the branching conversation structure</div>
+  </div>
+  <div class="ftr"><span>ertanagaoglu.com</span><span>05</span></div>
+</section>
+
+<!-- BIOMETRICS -->
+<section class="page">
+  <div class="hdr"><span>Ertan Ağaoğlu · Portfolio</span><span>Biometrics</span></div>
+  <div class="over">Biometrics · Eye Tracking</div>
+  <h2>Eye Tracking Heatmaps</h2><div class="rule"></div>
+  <p>As coordinator of the USC Biometrics and User Experience Lab, I train faculty and students to use biometric tools in their research and coursework.</p>
+  <p>These eye tracking heatmaps show where viewers looked on three campaign pieces that students created for JOUR 517 Integrated Campaigns, taught by Professor Marcia Purday: a billboard, a poster, and a LinkedIn ad. Red marks the areas that held attention the longest. I help students test their materials, including through A/B testing, so they can see what draws attention and refine their designs.</p>
+  <div class="tags">iMotions · Eye Tracking · GSR · EEG · EMG · A/B testing · Training</div>
+  <img src="../portfolio/biometrics-billboard.webp" style="width:62%;margin:0 auto .14in"><div></div>
+  <div class="grid2" style="width:62%;margin:0 auto">
+    <div><img src="../portfolio/biometrics-poster.webp"><div class="cap">Poster</div></div>
+    <div><img src="../portfolio/biometrics-linkedin.webp"><div class="cap">LinkedIn ad</div></div>
+  </div>
+  <div class="ftr"><span>ertanagaoglu.com</span><span>06</span></div>
+</section>
+
+<!-- DATA VIZ -->
+<section class="page">
+  <div class="hdr"><span>Ertan Ağaoğlu · Portfolio</span><span>Data Visualization</span></div>
+  <div style="display:grid;grid-template-columns:1.15fr 1fr;gap:.35in;flex:1;min-height:0">
+    <div>
+      <div class="award">First Place · USC Libraries 2026 Data Viz Awards</div>
+      <h2>The AI Knowledge Divide: Gender, Age, and Digital Inequality</h2><div class="rule"></div>
+      <p>This visualization shows gender differences in AI knowledge and how age interacts with gender to shape digital inequality. It draws on the 2025 Global Survey on AI and Human Development from the UNDP Human Development Reports, covering 21 countries. Because AI knowledge is measured on an ordinal scale, averages would be misleading and tables quickly become cluttered, so I designed the visuals to make the patterns clear to general audiences.</p>
+      <div class="over" style="margin-top:.12in">Design choices</div>
+      <div class="callout"><ul>
+        <li>Stacked bar charts show the full distribution of AI knowledge across gender and age groups, preserving the ordinal scale.</li>
+        <li>Grouped bar charts compare AI related outcomes across knowledge levels without relying on averages.</li>
+        <li>A heatmap shows confidence in controlling AI by knowledge level and gender.</li>
+        <li>A choropleth map compares gender gaps across all 21 countries, where bar charts would be too dense.</li>
+      </ul></div>
+      <div class="tags">Tableau · Canva · RStudio</div>
+      <div class="link"><a href="https://sc.edu/about/offices_and_divisions/university_libraries/exhibits_events_news/news/2026/2026_data_viz_awards.php">Read the award news →</a></div>
+    </div>
+    <div style="min-height:0;display:flex;justify-content:center"><img src="../portfolio/ai-knowledge-divide-full.webp" style="width:auto;height:9.4in;max-width:100%;object-fit:contain"></div>
+  </div>
+  <div class="ftr"><span>ertanagaoglu.com</span><span>07</span></div>
+</section>
+
+<!-- SKILLS -->
+<section class="page">
+  <div class="hdr"><span>Ertan Ağaoğlu · Portfolio</span><span>Tools &amp; Skills</span></div>
+  <div class="over">Toolkit</div>
+  <h2>Tools &amp; Skills</h2><div class="rule"></div>
+  <div class="grid2" style="gap:.3in .4in;margin-top:.1in">
+    <div><h3>Programming &amp; Apps</h3><p>Python, HTML, Streamlit, Plotly, REST and OAuth 2.0 API integration, data pipelines, entity resolution</p></div>
+    <div><h3>Social Listening</h3><p>Sprinklr, Netbase Quid, Brandwatch, ViralMoment, audience and sentiment analysis, client reporting</p></div>
+    <div><h3>AI &amp; Conversational Design</h3><p>OpenAI API, LLMs with Ollama, prompt design, explainable AI, uChat, Chatwoot, Vurvey</p></div>
+    <div><h3>Biometrics &amp; UX</h3><p>iMotions, eye tracking, GSR, EEG, EMG, A/B testing, researcher training</p></div>
+    <div><h3>Data Visualization</h3><p>Tableau, RStudio, Canva, Adobe Creative Suite, Microsoft Office</p></div>
+    <div><h3>Research Methods</h3><p>Experiments, surveys, qualitative methods, computational methods, social media analytics</p></div>
+  </div>
+  <div style="margin-top:auto;background:var(--bg2);padding:.35in;border-radius:6px;margin-bottom:.3in">
+    <div class="over">Get in touch</div>
+    <h3 style="font-size:20pt">Let’s work together.</h3>
+    <div class="contact" style="margin-top:.1in">
+      <div><b>Email</b>eagaoglu@email.sc.edu</div>
+      <div><b>Website</b><a href="https://ertanagaoglu.com">ertanagaoglu.com</a></div>
+      <div><b>LinkedIn</b><a href="https://www.linkedin.com/in/ertanagaoglu/">linkedin.com/in/ertanagaoglu</a></div>
+      <div><b>USC Profile</b><a href="https://sc.edu/study/colleges_schools/cic/academic_programs/phd/mass_communication_phd/doctoral_students/agaoglu_ertan.php">sc.edu profile</a></div>
+    </div>
+  </div>
+  <div class="ftr"><span>ertanagaoglu.com</span><span>08</span></div>
+</section>
+</body></html>
