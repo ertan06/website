@@ -28,7 +28,7 @@
 </head>
 <body>
 
-<canvas id="snow" role="img" aria-label="Snow falling on two houses and a cat"></canvas>
+<canvas id="snow" role="img" aria-label="Snow falling on two houses, a Christmas tree and a cat"></canvas>
 
 <script>
 "use strict";
@@ -47,7 +47,8 @@ const SPILL_RATE    = 0.25;  // share of the excess that spills per frame
 const SOFTEN_RATE   = 0.04;  // gentle extra smoothing that rounds off small bumps
 const BRUSH_RADIUS  = 14;    // how far the cursor clears snow (px)
 const BALL_START    = 2.5;   // radius of a brand new snowball
-const BALL_MAX      = 18;    // largest snowball radius
+const BALL_MAX      = 18;    // largest snowball radius from rolling
+const MERGE_MAX     = 40;    // largest radius from pushing snowballs together
 const BALL_MIN_DROP = 6;     // smaller snowballs are discarded when dropped
 const BALL_GROWTH   = 0.01;  // radius gained per px² of snow cleared
 const SNAP_DISTANCE = 22;    // horizontal reach for stacking (px)
@@ -57,7 +58,9 @@ const MAX_TIERS     = 3;
 const GRAB_RADIUS   = 9;     // smallest snowball picked up with a press
 const GRAVITY       = 0.35;  // px per frame²
 const THROW_MIN     = 3;     // slower releases just let the snowball fall (px per frame)
+const THROW_BOOST   = 1.3;   // makes short flicks carry
 const THROW_MAX     = 24;    // fastest throw (px per frame)
+const DRIP_LINGER   = 150;   // how long a trail of meltwater stays wet (frames)
 
 /* ------------------------------------------------------------------ *
  *  State
@@ -71,8 +74,8 @@ let groundY = 0;          // the line that snow, houses, snowmen and the cat sta
 let snowPile   = new Float32Array(0); // snow height for each horizontal pixel of the viewport
 let flakes     = [];
 let stacks     = [];                  // { u, balls }, u = 0..1 position across the viewport
-let activeBall = null;                // the snowball rolled by hovering: { x, y, r, angle }
-let heldBall   = null;                // the snowball carried while the button is down
+let activeBall = null;                // the snowball rolled by hovering: { x, y, r, goal, angle }
+let heldBall   = null;                // the snowball carried while the button is down (r eases to goal)
 let thrown     = [];                  // snowballs in the air
 let bits       = [];                  // particles: powder, roof clumps and hearts
 let splats     = [];                  // snow stuck to walls
@@ -87,7 +90,11 @@ const houses = [
   { u: 0.17, w: 190, h: 105, roof: 82, wall: "#8a4b3c", trim: "#6f3a2e", tiles: "#3b2f2c", door: "#3f6b5c" },
   { u: 0.80, w: 164, h: 92,  roof: 74, wall: "#4d6678", trim: "#3e5464", tiles: "#2c3238", door: "#a8483c" },
 ];
-let houseScale = 1;
+let houseScale = 1; // houses and the tree shrink on narrow screens
+
+// The branches form a cone from height 20 to 212, up to 66 wide on each side.
+// snow runs from 0 (bare) to 1 (heavy enough to fall off).
+const tree = { u: 0.56, snow: 0, shake: 0 };
 
 const cat = { x: 0, y: 0, dir: 1, walking: false, target: 0, wait: 300, stride: 0, petted: 0, strokes: 0 };
 
@@ -195,6 +202,12 @@ function updateFlakes(dt) {
         resetFlake(f);
         continue;
       }
+      const depth = f.y - treeY(x);
+      if (depth >= 0 && depth <= f.vy * dt + 2) {
+        tree.snow += 0.02;
+        resetFlake(f);
+        continue;
+      }
     }
 
     const surface = surfaceY(x);
@@ -220,6 +233,12 @@ function roofY(house, x) {
   if (Math.abs(dx) >= house.half) return Infinity;
   const snow = house.snow[Math.floor(dx + house.half)];
   return groundY - (roofLine(house, dx) + snow) * houseScale;
+}
+
+// Outline of the tree at x, or Infinity when x is not above it
+function treeY(x) {
+  const dx = Math.abs(x - tree.u * viewW) / houseScale;
+  return dx < 66 ? groundY - (212 - dx * 192 / 66) * houseScale : Infinity;
 }
 
 // Tallest height allowed at column i. It never exceeds MAX_PILE, but rolls gently
@@ -323,6 +342,32 @@ function updateRoofs(dt) {
   }
 }
 
+// Drops part of the snow on the branches. amount is the share that falls (0..1).
+function shedTree(amount) {
+  const count = Math.round(tree.snow * amount * 14);
+  tree.snow = Math.min(1, tree.snow) * (1 - amount);
+  for (let i = 0; i < count; i++) {
+    const height = rand(30, 170);
+    const reach = (212 - height) * 66 / 192;
+    bits.push({
+      type: "clump",
+      x: tree.u * viewW + rand(-reach, reach) * houseScale,
+      y: groundY - height * houseScale,
+      vx: rand(-0.6, 0.6), vy: rand(0, 1),
+      r: rand(2, 4.5) * houseScale,
+      age: 0, life: 600,
+    });
+  }
+}
+
+function updateTree(dt) {
+  tree.shake = Math.max(0, tree.shake - dt);
+  if (tree.snow >= 1) {
+    tree.shake = 8;
+    shedTree(0.7);
+  }
+}
+
 // Scoops snow off the roofs around the cursor and returns the amount (px²)
 function brushRoofs(x, y) {
   let removed = 0;
@@ -372,14 +417,14 @@ function brushSnow(x, y) {
 function rollBall(x, removed) {
   if (!activeBall) {
     if (removed <= 0) return;
-    activeBall = { x, y: 0, r: BALL_START, angle: 0 };
+    activeBall = { x, y: 0, r: BALL_START, goal: BALL_START, angle: 0 };
   }
   moveBall(activeBall, x, groundY, removed);
 }
 
 // Moves a ball with the cursor, spinning and growing it on the way
 function moveBall(b, x, y, removed) {
-  b.r = Math.min(BALL_MAX, b.r + removed * BALL_GROWTH);
+  if (b.goal < BALL_MAX) b.goal = Math.min(BALL_MAX, b.goal + removed * BALL_GROWTH);
   const nextX = clampToView(x, b.r);
   b.angle += (nextX - b.x) / b.r;
   b.x = nextX;
@@ -391,12 +436,57 @@ function clampToView(x, r) {
   return clamp(x, r, viewW - r);
 }
 
-// Index of the stack whose top ball is under the cursor, or -1
-function stackUnder(x, y) {
-  return stacks.findIndex(s => {
-    const top = s.balls.length - 1;
-    return Math.hypot(stackX(s) - x, groundY - tierHeight(s, top) - y) <= s.balls[top].r;
-  });
+// The settled ball under the cursor as { stack, tier }, or null
+function ballUnder(x, y) {
+  for (const stack of stacks) {
+    for (let tier = stack.balls.length - 1; tier >= 0; tier--) {
+      const distance = Math.hypot(stackX(stack) - x, groundY - tierHeight(stack, tier) - y);
+      if (distance <= stack.balls[tier].r + 2) return { stack, tier };
+    }
+  }
+  return null;
+}
+
+// Takes a ball out of its stack. Anything above it drops down a tier.
+function liftBall({ stack, tier }) {
+  const heights = stack.balls.map((b, i) => tierHeight(stack, i));
+  const x = stackX(stack), y = groundY - heights[tier];
+  const [ball] = stack.balls.splice(tier, 1);
+  if (!stack.balls.length) stacks.splice(stacks.indexOf(stack), 1);
+  for (let i = tier; i < stack.balls.length; i++) {
+    stack.balls[i].offY += tierHeight(stack, i) - heights[i + 1];
+  }
+  return { x, y, r: ball.r, goal: ball.goal, angle: ball.angle };
+}
+
+// Radius of two snowballs pressed into one
+const mergedRadius = (a, b) => Math.min(MERGE_MAX, Math.hypot(a, b));
+
+// A rolled ball swallows a lone ball it touches, or one the cursor is pushing
+function mergeRolled(x, y) {
+  const found = stacks.find(s => s.balls.length === 1 && (activeBall
+    ? Math.abs(stackX(s) - activeBall.x) < (s.balls[0].r + activeBall.r) * 0.85
+    : Math.hypot(stackX(s) - x, groundY - s.balls[0].r - y) <= s.balls[0].r + 2));
+  if (!found) return;
+
+  const lone = liftBall({ stack: found, tier: 0 });
+  const bigger = activeBall && activeBall.r > lone.r ? activeBall : lone;
+  const goal = activeBall ? mergedRadius(activeBall.goal, lone.goal) : lone.goal;
+  activeBall = { ...bigger, goal, x, offX: bigger.x - x };
+}
+
+// Balls swell smoothly after picking up snow or merging
+function growBalls(dt) {
+  const ease = 1 - Math.pow(0.75, dt);
+  const settled = stacks.flatMap(s => s.balls);
+  for (const b of [activeBall, heldBall, ...settled]) {
+    if (b) b.r += (b.goal - b.r) * ease;
+  }
+  if (activeBall) {
+    activeBall.y = groundY - activeBall.r;
+    activeBall.offX = (activeBall.offX || 0) * (1 - ease);
+  }
+  if (heldBall) heldBall.y = Math.min(heldBall.y, groundY - heldBall.r);
 }
 
 function overSnow(x, y) {
@@ -415,22 +505,20 @@ window.addEventListener("pointerdown", e => {
   lastMouse = { x, y };
   trail = [{ x, y, t: e.timeStamp }];
 
-  // A rolled ball is picked up first, then the cat gets its turn
-  const rolled = activeBall;
-  if (!rolled && overCat(x, y)) return petCat(60);
-
-  const found = stackUnder(x, y);
-  if (!rolled && found >= 0) {
-    // Lift the top ball off its stack
-    const ball = stacks[found].balls.pop();
-    if (!stacks[found].balls.length) stacks.splice(found, 1);
-    heldBall = { x, y, r: ball.r, angle: ball.angle };
-  } else if (rolled || overSnow(x, y)) {
+  // A big ball that is being rolled comes first, then settled balls, the cat and loose snow
+  const found = ballUnder(x, y);
+  if (found && !(activeBall && activeBall.goal > BALL_MAX * 0.7)) {
+    if (activeBall) dumpSnow(x, activeBall.goal * activeBall.goal * 2);
+    heldBall = liftBall(found);
+  } else if (!activeBall && overCat(x, y)) {
+    petCat(60);
+  } else if (activeBall || overSnow(x, y)) {
     const removed = brushSnow(x, y) + brushRoofs(x, y);
-    const r = Math.max(rolled ? rolled.r : 0, GRAB_RADIUS + removed * BALL_GROWTH);
-    heldBall = { x, y, r: Math.min(BALL_MAX, r), angle: rolled ? rolled.angle : 0 };
-    activeBall = null;
+    const { goal, angle } = activeBall || { goal: 0, angle: 0 };
+    const r = Math.max(goal, Math.min(BALL_MAX, GRAB_RADIUS + removed * BALL_GROWTH));
+    heldBall = { x, y, r, goal: r, angle };
   }
+  if (heldBall) activeBall = null;
   if (heldBall) moveBall(heldBall, x, y, 0);
 });
 
@@ -451,10 +539,22 @@ window.addEventListener("pointermove", e => {
     if (heldBall) {
       const removed = (inSnowZone(y) ? brushSnow(x, y) : 0) + brushRoofs(x, y);
       moveBall(heldBall, x, y, removed);
-    } else if (overCat(x, y) && (!activeBall || activeBall.r < BALL_MIN_DROP)) {
-      activeBall = null;
-      petCat(distance / steps);
-    } else if (inSnowZone(y)) {
+      continue;
+    }
+
+    if (inSnowZone(y)) mergeRolled(x, y);
+
+    // Without a proper ball in tow, snowmen stay intact and the cat gets petted
+    if (!activeBall || activeBall.goal < BALL_MIN_DROP) {
+      const onSnowman = ballUnder(x, y);
+      if (onSnowman || overCat(x, y)) {
+        activeBall = null;
+        if (!onSnowman) petCat(distance / steps);
+        continue;
+      }
+    }
+
+    if (inSnowZone(y)) {
       rollBall(x, brushSnow(x, y));
     } else {
       dropBall();
@@ -469,13 +569,13 @@ function releaseBall(e) {
     let vx = 0, vy = 0;
     if (e.type === "pointerup" && first && e.timeStamp - last.t < 60) {
       const frames = Math.max(1, (e.timeStamp - first.t) / (1000 / 60));
-      vx = (last.x - first.x) / frames;
-      vy = (last.y - first.y) / frames;
+      vx = (last.x - first.x) / frames * THROW_BOOST;
+      vy = (last.y - first.y) / frames * THROW_BOOST;
     }
     const speed = Math.hypot(vx, vy);
     const gentle = speed < THROW_MIN;
     const limit = gentle ? 0 : Math.min(1, THROW_MAX / speed);
-    thrown.push({ ...heldBall, vx: vx * limit, vy: vy * limit, age: 0, gentle });
+    thrown.push({ ...heldBall, vx: vx * limit, vy: vy * limit, age: 0, gentle, releaseY: heldBall.y });
     heldBall = null;
   }
   if (e.pointerType === "touch") lastMouse = null;
@@ -495,8 +595,9 @@ function updateCursor() {
   if (heldBall) style = "grabbing";
   else if (lastMouse) {
     const { x, y } = lastMouse;
-    if (overCat(x, y)) style = "pointer";
-    else if (activeBall || stackUnder(x, y) >= 0 || overSnow(x, y)) style = "grab";
+    if (activeBall || ballUnder(x, y)) style = "grab";
+    else if (overCat(x, y)) style = "pointer";
+    else if (overSnow(x, y)) style = "grab";
   }
   if (document.documentElement.style.cursor !== style) document.documentElement.style.cursor = style;
 }
@@ -557,9 +658,21 @@ function hitSomething(b, fromX, fromY) {
     }
   }
 
+  // The tree shakes off its snow when hit
+  const dx = (b.x - tree.u * viewW) / houseScale;
+  const height = (groundY - b.y) / houseScale;
+  const reach = (212 - height) * 66 / 192;
+  if (!b.gentle && b.age > 8 && height > 24 && Math.abs(dx) < reach - 6) {
+    addSplat(tree, dx, -height, b.r * 0.7 / houseScale);
+    tree.shake = 24;
+    shedTree(0.9);
+    burst(b, -Math.sign(b.vx));
+    return true;
+  }
+
   if (b.gentle) {
     // Let go softly: it lands on a stack or on the ground in one piece
-    const stack = stackNear(b.x);
+    const stack = stackBelow(b);
     const rest = stack ? tierHeight(stack, stack.balls.length - 1) + stack.balls[stack.balls.length - 1].r : 0;
     if (b.y < groundY - rest - b.r) return false;
     placeBall(b);
@@ -588,15 +701,34 @@ function burst(b, push) {
   }
 }
 
-// wall is a house, "left" or "right". x and y are relative to its base.
+// wall is a house, the tree, "left" or "right". x and y are relative to its base.
+// Each dot melts on its own schedule and water runs down from it. Times are in frames.
 function addSplat(wall, x, y, r) {
-  const dots = [{ x: 0, y: 0, r: r * 1.15 }];
+  const dots = [{ x: 0, y: 0, r: r * 1.15, start: 160, time: 620 }];
   for (let i = 0; i < 14; i++) {
     const a = (i / 14) * Math.PI * 2 + rand(-0.2, 0.2);
     const d = r * rand(0.9, 2.3);
-    dots.push({ x: Math.cos(a) * d, y: Math.sin(a) * d, r: r * rand(0.35, 0.6) * (1.25 - d / (r * 3)) });
+    dots.push({
+      x: Math.cos(a) * d, y: Math.sin(a) * d,
+      r: r * rand(0.35, 0.6) * (1.25 - d / (r * 3)),
+      start: rand(40, 260), time: rand(200, 420),
+    });
   }
-  splats.push({ wall, x, y, dots, age: 0, life: 900 });
+
+  const drips = Array.from({ length: 8 }, (_, i) => ({
+    x: r * ((i - 3.5) / 3.5 * 1.3 + rand(-0.15, 0.15)),
+    y: r * rand(0, 0.7),
+    width: rand(1.4, 2.8),
+    start: rand(60, 480),
+    speed: rand(0.12, 0.3),
+    length: Math.max(6, Math.min(rand(24, 75), -y - r)), // stops at the ground
+  }));
+
+  const life = Math.max(
+    ...dots.map(d => d.start + d.time),
+    ...drips.map(d => d.start + d.length / d.speed + DRIP_LINGER),
+  );
+  splats.push({ wall, x, y, dots, drips, age: 0, life });
 }
 
 /* ------------------------------------------------------------------ *
@@ -632,10 +764,10 @@ function updateBits(dt) {
   });
   bits.push(...powder);
 
-  // Splats creep down the wall while they melt
+  // Splats sag down the wall while they melt
   splats = splats.filter(s => {
     s.age += dt;
-    s.y += 0.012 * dt;
+    s.y += 0.015 * dt;
     return s.age < s.life;
   });
 }
@@ -658,15 +790,24 @@ function tierHeight(stack, tier) {
 function dropBall() {
   const b = activeBall;
   activeBall = null;
-  if (b && b.r >= BALL_MIN_DROP) placeBall(b);
+  if (b && b.goal >= BALL_MIN_DROP) placeBall(b);
 }
 
-// Closest unfinished stack within reach
-function stackNear(x) {
-  let target = null, best = SNAP_DISTANCE;
+// True when the ball was let go over the top of the stack, not beside it
+function isAbove(b, stack) {
+  const tier = stack.balls.length - 1;
+  const top = stack.balls[tier];
+  return b.releaseY !== undefined &&
+         b.releaseY + b.r * 0.5 < groundY - tierHeight(stack, tier) - top.r * 0.3;
+}
+
+// Closest unfinished stack that the ball will land on
+function stackBelow(b) {
+  let target = null, best = Infinity;
   for (const s of stacks) {
-    const d = Math.abs(stackX(s) - x);
-    if (s.balls.length < MAX_TIERS && d <= best) {
+    const d = Math.abs(stackX(s) - b.x);
+    const reach = Math.max(SNAP_DISTANCE, s.balls[s.balls.length - 1].r);
+    if (s.balls.length < MAX_TIERS && d <= reach && d < best && isAbove(b, s)) {
       best = d;
       target = s;
     }
@@ -675,16 +816,23 @@ function stackNear(x) {
 }
 
 function placeBall(b) {
-  // offX and offY ease to zero, so the ball glides to its place
-  const ball = { r: b.r, angle: b.angle, offX: 0, offY: 0 };
-  let target = stackNear(b.x);
+  // Dropped on top: becomes the next tier. offX and offY ease to zero, so it glides into place.
+  const ball = { r: b.r, goal: b.goal, angle: b.angle, offX: 0, offY: 0 };
+  let target = stackBelow(b);
 
   if (target) {
     const below = target.balls[target.balls.length - 1];
-    ball.r = Math.min(ball.r, below.r * TIER_SHRINK);
+    ball.goal = ball.r = Math.min(ball.goal, below.goal * TIER_SHRINK);
     target.balls.push(ball);
   } else {
-    target = { u: findFreeX(b.x, b.r) / viewW, balls: [ball] };
+    // Put down against another ball: the two become one bigger ball
+    const touching = stacks.find(s =>
+      Math.abs(stackX(s) - b.x) < (s.balls[0].r + b.r) * 0.95 && !isAbove(b, s));
+    if (touching) {
+      touching.balls[0].goal = mergedRadius(touching.balls[0].goal, b.goal);
+      return;
+    }
+    target = { u: findFreeX(b.x, b.goal) / viewW, balls: [ball] };
     stacks.push(target);
   }
   ball.offX = b.x - stackX(target);
@@ -927,19 +1075,155 @@ function drawHouse(house) {
   ctx.restore();
 }
 
+/* ------------------------------------------------------------------ *
+ *  Christmas tree
+ * ------------------------------------------------------------------ */
+const LIGHT_COLORS = ["#ff5a4f", "#ffd257", "#5cc8ff", "#7ee081", "#ff8ad0"];
+const BRANCHES = [ // from the bottom up: base height, half width, tip height
+  { base: 20,  half: 66, tip: 104 },
+  { base: 66,  half: 54, tip: 146 },
+  { base: 110, half: 41, tip: 184 },
+  { base: 150, half: 28, tip: 212 },
+];
+
+function drawTree() {
+  ctx.save();
+  ctx.translate(tree.u * viewW, groundY);
+  ctx.scale(houseScale, houseScale);
+  ctx.rotate(Math.sin(tree.shake * 1.3) * tree.shake * 0.0018);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  ctx.fillStyle = "#5b3d29";
+  ctx.fillRect(-9, -40, 18, 40);
+
+  const snow = Math.min(1, tree.snow);
+  BRANCHES.forEach(({ base, half, tip }, level) => {
+    // Branches with a scalloped lower edge
+    const green = ctx.createLinearGradient(0, -tip, 0, -base);
+    green.addColorStop(0, "#1d5236");
+    green.addColorStop(1, "#37875a");
+    ctx.fillStyle = green;
+    ctx.beginPath();
+    ctx.moveTo(0, -tip);
+    ctx.quadraticCurveTo(half * 0.45, -base - (tip - base) * 0.35, half, -base);
+    const waves = 6 - level, width = (half * 2) / waves;
+    for (let i = 0; i < waves; i++) {
+      const x = half - i * width;
+      ctx.quadraticCurveTo(x - width / 2, -base + 10, x - width, -base);
+    }
+    ctx.quadraticCurveTo(-half * 0.45, -base - (tip - base) * 0.35, 0, -tip);
+    ctx.fill();
+
+    // Snow gathers on the outer ends of the branches
+    if (snow > 0.05) {
+      ctx.strokeStyle = "#f3f6fa";
+      ctx.lineWidth = 1 + snow * 7;
+      ctx.beginPath();
+      for (const side of [-1, 1]) {
+        ctx.moveTo(side * half * 0.42, -base - (tip - base) * 0.42);
+        ctx.quadraticCurveTo(side * half * 0.66, -base - (tip - base) * 0.2, side * (half - 3), -base - 2);
+      }
+      ctx.stroke();
+    }
+
+    // Garland with twinkling lights
+    const y = -base - 13, reach = half * 0.7, sag = 9;
+    ctx.strokeStyle = "rgba(255, 214, 120, 0.55)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-reach, y);
+    ctx.quadraticCurveTo(0, y + sag * 2, reach, y);
+    ctx.stroke();
+
+    const count = 6 - level;
+    for (let i = 0; i < count; i++) {
+      const t = count === 1 ? 0.5 : i / (count - 1);
+      const lx = -reach + reach * 2 * t;
+      const ly = y + sag * 4 * t * (1 - t);
+      const glow = 0.55 + 0.45 * Math.sin(clock * 0.05 + i * 2.1 + level * 1.3);
+      const color = LIGHT_COLORS[(i + level * 2) % LIGHT_COLORS.length];
+      ctx.globalAlpha = 0.28 * glow;
+      oval(color, lx, ly, 9, 9);
+      ctx.globalAlpha = 0.45 + 0.55 * glow;
+      oval(color, lx, ly, 3.2, 3.2);
+      ctx.globalAlpha = 1;
+    }
+  });
+
+  // Star
+  const halo = ctx.createRadialGradient(0, -216, 2, 0, -216, 34);
+  halo.addColorStop(0, `rgba(255, 220, 120, ${0.45 + 0.1 * Math.sin(clock * 0.04)})`);
+  halo.addColorStop(1, "rgba(255, 220, 120, 0)");
+  ctx.fillStyle = halo;
+  ctx.fillRect(-34, -250, 68, 68);
+  ctx.fillStyle = "#ffd75e";
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 5;
+    const r = i % 2 ? 5.5 : 13;
+    ctx.lineTo(Math.cos(a) * r, -216 + Math.sin(a) * r);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  splats.filter(s => s.wall === tree).forEach(drawSplat);
+
+  // Presents
+  drawGift(-44, 38, 40, "#c8393b", "#ffd98a");
+  drawGift(30, 32, 34, "#3d6fb0", "#f3f6fa");
+  ctx.restore();
+}
+
+function drawGift(x, w, h, color, ribbon) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x - w / 2, -h, w, h);
+  ctx.fillStyle = "rgba(0, 0, 0, 0.15)"; // shadow under the lid
+  ctx.fillRect(x - w / 2, -h + 9, w, 2);
+  ctx.fillStyle = ribbon;
+  ctx.fillRect(x - 2.5, -h, 5, h);
+  ctx.strokeStyle = ribbon;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.ellipse(x - 6, -h - 4, 6, 3.5, 0.5, 0, Math.PI * 2);
+  ctx.moveTo(x + 12, -h - 4);
+  ctx.ellipse(x + 6, -h - 4, 6, 3.5, -0.5, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
 function drawSplat(s) {
-  ctx.globalAlpha = Math.min(1, (s.life - s.age) / 200);
+  // Meltwater: each trail runs down, then dries up from the top
+  ctx.lineCap = "round";
+  for (const d of s.drips) {
+    const time = s.age - d.start;
+    if (time <= 0) continue;
+    const head = Math.min(d.length, time * d.speed);
+    const tail = clamp((time - DRIP_LINGER) * d.speed, 0, d.length);
+    if (tail >= d.length) continue;
+    ctx.strokeStyle = "rgba(190, 218, 242, 0.55)";
+    ctx.lineWidth = d.width;
+    ctx.beginPath();
+    ctx.moveTo(s.x + d.x, s.y + d.y + tail);
+    ctx.lineTo(s.x + d.x, s.y + d.y + head);
+    ctx.stroke();
+    oval("rgba(222, 238, 252, 0.85)", s.x + d.x, s.y + d.y + head, d.width * 0.8, d.width * 1.15);
+  }
+
+  // Snow: every dot shrinks and slumps until nothing is left
   const grow = Math.min(1, 0.5 + s.age / 8); // pops open on impact
   for (const [color, shift] of [["#c3cedb", 1.2], ["#f6f9fc", 0]]) {
     ctx.fillStyle = color;
     ctx.beginPath();
     for (const d of s.dots) {
-      ctx.moveTo(s.x + d.x * grow + d.r, s.y + d.y * grow + shift);
-      ctx.arc(s.x + d.x * grow, s.y + d.y * grow + shift, d.r, 0, Math.PI * 2);
+      const melted = clamp((s.age - d.start) / d.time, 0, 1);
+      const r = d.r * Math.sqrt(1 - melted);
+      if (r < 0.2) continue;
+      const x = s.x + d.x * grow, y = s.y + d.y * grow + melted * d.r * 1.6 + shift;
+      ctx.moveTo(x + r, y);
+      ctx.arc(x, y, r, 0, Math.PI * 2);
     }
     ctx.fill();
   }
-  ctx.globalAlpha = 1;
 }
 
 function drawWallSplats() {
@@ -955,7 +1239,7 @@ function drawWallSplats() {
 function drawBits() {
   for (const p of bits) {
     const fade = Math.min(1, (p.life - p.age) / 20);
-    ctx.globalAlpha = fade;
+    ctx.globalAlpha = p.type === "heart" ? fade : 1;
     if (p.type === "heart") {
       ctx.fillStyle = "#f0647a";
       ctx.beginPath();
@@ -966,7 +1250,7 @@ function drawBits() {
     } else {
       ctx.fillStyle = "#f3f6fa";
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, p.r * fade, 0, Math.PI * 2); // powder melts away
       ctx.fill();
     }
   }
@@ -1215,6 +1499,8 @@ function frame(now) {
   updateFlakes(dt);
   settlePile();
   updateRoofs(dt);
+  updateTree(dt);
+  growBalls(dt);
   updateStacks(dt);
   updateThrown(dt);
   updateBits(dt);
@@ -1225,12 +1511,13 @@ function frame(now) {
   ctx.clearRect(0, 0, viewW, viewH);
   drawFlakes(false);
   houses.forEach(drawHouse);
+  drawTree();
   drawGround();
   drawPile();
   drawCat();
   drawStacks();
   for (const b of [activeBall, ...thrown, heldBall]) {
-    if (b) drawBall(b.x, b.y, b.r, b.angle);
+    if (b) drawBall(b.x + (b.offX || 0), b.y, b.r, b.angle);
   }
   drawWallSplats();
   drawBits();
