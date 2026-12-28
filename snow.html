@@ -10,7 +10,7 @@
   html, body { height: 100%; overflow: hidden; }
 
   body {
-    background: #0d1538;
+    background: #010206;
     user-select: none;
     touch-action: none; /* lets a finger drag the snow instead of the page */
   }
@@ -68,7 +68,7 @@
  *  Settings
  * ------------------------------------------------------------------ */
 const FLAKE_COUNT   = 140;   // falling snowflakes
-const GROUND_HEIGHT = 56;    // strip of packed snow at the bottom of the screen
+const GROUND_HEIGHT = 42;    // strip of packed snow at the bottom of the screen
 const NEAR_FLAKE    = 1.8;   // bigger flakes fall in front of the houses, smaller ones hit the roofs
 const ROOF_LIMIT    = [12, 17]; // average roof snow (px) at which a side slides off
 const CLUMP_SIZE    = 40;    // snow in each lump that falls from a roof (px²)
@@ -110,7 +110,7 @@ let stacks     = [];                  // { u, balls }, u = 0..1 position across 
 let activeBall = null;                // the snowball rolled by hovering: { x, y, r, goal, angle }
 let heldBall   = null;                // the snowball carried while the button is down (r eases to goal)
 let thrown     = [];                  // snowballs in the air
-let bits       = [];                  // particles: powder, roof clumps, hearts, smoke and snoring
+let bits       = [];                  // particles: powder, roof clumps, hearts and snoring
 let splats     = [];                  // snow stuck to walls
 let prints     = [];                  // paw prints
 let lastMouse  = null;
@@ -119,6 +119,8 @@ let sweepRight = true;                // smoothing direction, flips every frame
 let lastTime   = 0;
 let clock      = 0;                   // running time in frames, drives smoke, tail and blinking
 let night      = 0.2;                 // 0 = moonrise, 1 = moonset, then the next evening starts
+let shootingStar = null;              // occasional streak across the night sky
+let nextStar   = 420;                 // frames until the next shooting star
 
 // Sizes are in px at full scale. u is the position across the viewport.
 const houses = [
@@ -133,19 +135,22 @@ const houses = [
       { style: "grey",  skin: "#f1cfb4", hair: "#d8d8dc", sweater: "#7c5c9c", shade: "#634780", knit: "#ebdcf2" },
     ] },
 ];
+const HOUSE_SIZE = 0.75; // houses relative to the tree and the rest of the scene
 let houseScale = 1; // houses and the tree follow the size of the screen
+let cottageScale = 1;
 let catScale = 1;
 
 // The branches form a cone. snow runs from 0 (bare) to 1 (heavy enough to fall off).
 const TREE_BASE = 32, TREE_TOP = 224, TREE_HALF = 66;
-const tree = { u: 0.56, snow: 0, shake: 0 };
+const tree = { u: 0.56, snow: 0, shake: 0, stretchY: 1, stretchX: 1, vy: 0, grabbing: false, grabStartY: 0, grabStartStretch: 1, moved: false };
 
 const cat = {
   x: 0, y: 0, dir: 1,
-  state: "sit",      // "sit", "walk" or "sleep"
+  state: "sit",      // "sit", "walk", "sleep" or "inside"
   wait: 240,         // frames until it does something else
   strolls: 1,        // walks left before the next nap under the tree
   target: 0, napping: false, stride: 0, sinceStep: 0, petted: 0, strokes: 0,
+  goalHouse: null, home: null, insideTimer: 0,
 };
 
 const rand   = (min, max) => min + Math.random() * (max - min);
@@ -170,7 +175,6 @@ for (const house of houses) {
   ];
   for (const win of house.windows) {
     win.light   = 1;                 // eases between 0 (dark) and 1 (lit)
-    win.open    = 0;                 // eases to 1 while somebody smokes
     win.on      = rand(0.01, 0.05);  // points of the night when the lamp goes on and off
     win.off     = rand(0.6, 0.78);
     win.visitor = null;
@@ -178,6 +182,10 @@ for (const house of houses) {
   house.pop       = 0;                             // flares up when the fire crackles
   house.plans     = [];                            // what people will do next at the windows
   house.nextVisit = house === houses[0] ? 150 : 520;
+  house.doorOpen   = 0;                            // 0 = closed, 1 = open
+  house.doorTarget = 0;
+  house.doorTimer  = 0;                            // frames before someone closes it
+  house.doorCloser = null;                         // { who, timer } while shivering to shut it
 }
 
 /* ------------------------------------------------------------------ *
@@ -210,6 +218,7 @@ function syncLayout() {
   viewH = h;
   groundY = h - GROUND_HEIGHT;
   houseScale = clamp(Math.min(w / 900, h / 480), 0.55, 1.7);
+  cottageScale = houseScale * HOUSE_SIZE;
   catScale = 1.25 * clamp(houseScale, 0.75, 1.1);
 
   resizePile(Math.max(2, w));
@@ -241,15 +250,15 @@ function resizePile(width) {
 const skyLayer  = document.createElement("canvas");
 const hillLayer = document.createElement("canvas");
 const lateHills = document.createElement("canvas"); // the same hills, darker
-const LATE_SHADE = "rgba(7, 10, 34, 0.36)";
+const LATE_SHADE = "rgba(1, 2, 10, 0.45)";
 
 // From far to near. Heights are shares of the landscape, wavelengths and pines are in px.
 const HILLS = [
-  { height: 0.88, wave: 0.17, length: 250, shift: 0.6, top: "#3d4d8c", bottom: "#2f3e78" },
-  { height: 0.58, wave: 0.12, length: 185, shift: 2.4, top: "#4a5c9b", bottom: "#384a86",
-    pines: { gap: 26, size: [16, 32], color: "#25346a" } },
-  { height: 0.3,  wave: 0.07, length: 150, shift: 4.1, top: "#6276b4", bottom: "#485b9a",
-    pines: { gap: 58, size: [50, 104], color: "#1b2956", frost: "#8fa4dc" } },
+  { height: 0.88, wave: 0.17, length: 250, shift: 0.6, top: "#0b1024", bottom: "#060917" },
+  { height: 0.58, wave: 0.12, length: 185, shift: 2.4, top: "#0f152e", bottom: "#090d1f",
+    pines: { gap: 26, size: [16, 32], color: "#050814" } },
+  { height: 0.3,  wave: 0.07, length: 150, shift: 4.1, top: "#141c38", bottom: "#0c1126",
+    pines: { gap: 58, size: [50, 104], color: "#040610", frost: "#243054" } },
 ];
 
 // Repeatable random numbers, so the landscape stays the same after a resize
@@ -266,6 +275,10 @@ const stars = Array.from({ length: 150 }, (_, i) => ({
   r: pick(0.4, 1.25), alpha: pick(0.25, 0.85),
   phase: pick(0, 6), twinkles: i % 5 === 0,
 }));
+const glints = Array.from({ length: 42 }, () => ({
+  u: pick(0.01, 0.99), depth: pick(0.08, 0.85),
+  phase: pick(0, Math.PI * 2), speed: pick(0.025, 0.065), size: pick(0.9, 1.8),
+}));
 
 function paintBackdrop() {
   const dpr = canvas.width / viewW;
@@ -278,9 +291,9 @@ function paintBackdrop() {
   });
 
   const dusk = sky.createLinearGradient(0, 0, 0, groundY);
-  dusk.addColorStop(0, "#0b1233");
-  dusk.addColorStop(0.5, "#18245a");
-  dusk.addColorStop(1, "#4a5796");
+  dusk.addColorStop(0, "#000106");
+  dusk.addColorStop(0.5, "#02040d");
+  dusk.addColorStop(1, "#080c1c");
   sky.fillStyle = dusk;
   sky.fillRect(0, 0, viewW, viewH);
   sky.fillStyle = "#fff";
@@ -358,7 +371,32 @@ function drawBackdrop() {
   ctx.drawImage(skyLayer, 0, 0, viewW, viewH);
   ctx.fillStyle = "#fff";
   for (const star of stars) {
-    if (star.twinkles) paintStar(ctx, star, star.alpha * (0.6 + 0.4 * Math.sin(clock * 0.045 + star.phase)));
+    if (star.twinkles) {
+      const shimmer = 0.55 + 0.45 * Math.sin(clock * 0.04 + star.phase);
+      paintStar(ctx, star, star.alpha * shimmer);
+    }
+  }
+
+  // Occasional shooting star crossing the dark sky
+  if (shootingStar) {
+    const s = shootingStar;
+    const t = s.age / s.life;
+    const fade = Math.sin(Math.PI * t);
+    const hx = s.u * viewW, hy = s.v * groundY;
+    const tx = hx - s.vx * viewW * 12, ty = hy - s.vy * groundY * 12;
+    const streak = ctx.createLinearGradient(tx, ty, hx, hy);
+    streak.addColorStop(0, "rgba(255, 252, 235, 0)");
+    streak.addColorStop(1, `rgba(255, 252, 235, ${fade * 0.85})`);
+    ctx.strokeStyle = streak;
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(hx, hy);
+    ctx.stroke();
+    ctx.globalAlpha = fade;
+    oval("#fffdf0", hx, hy, 2, 2);
+    ctx.globalAlpha = 1;
   }
 
   // Everything but the moon gets darker late at night
@@ -415,6 +453,26 @@ function surfaceY(x) {
   return groundY - snowPile[clamp(Math.floor(x), 0, snowPile.length - 1)];
 }
 
+function updateAtmosphere(dt) {
+  if (shootingStar) {
+    shootingStar.u += shootingStar.vx * dt;
+    shootingStar.v += shootingStar.vy * dt;
+    shootingStar.age += dt;
+    if (shootingStar.age >= shootingStar.life) shootingStar = null;
+  } else if ((nextStar -= dt) <= 0) {
+    nextStar = rand(600, 1500);
+    const dir = Math.random() < 0.5 ? 1 : -1;
+    shootingStar = {
+      u: dir > 0 ? rand(0.08, 0.55) : rand(0.45, 0.92),
+      v: rand(0.06, 0.28),
+      vx: dir * rand(0.007, 0.011),
+      vy: rand(0.004, 0.0075),
+      age: 0,
+      life: rand(38, 60),
+    };
+  }
+}
+
 function updateFlakes(dt) {
   for (const f of flakes) {
     f.y += f.vy * dt;
@@ -429,7 +487,7 @@ function updateFlakes(dt) {
         return depth >= 0 && depth <= f.vy * dt + 2;
       });
       if (house) {
-        const i = Math.floor((x - house.u * viewW) / houseScale + house.half);
+        const i = Math.floor((x - house.u * viewW) / cottageScale + house.half);
         raise(house.snow, i, f.r * 3.6, Math.round(f.r * 8), () => Infinity);
         house.cap = Math.min(6, house.cap + 0.1);
         resetFlake(f);
@@ -462,17 +520,17 @@ function roofLine(house, dx) {
 
 // Top of the roof snow at x, or Infinity when x is not above the house
 function roofY(house, x) {
-  const dx = (x - house.u * viewW) / houseScale;
+  const dx = (x - house.u * viewW) / cottageScale;
   if (Math.abs(dx) >= house.half) return Infinity;
   const snow = house.snow[Math.floor(dx + house.half)];
-  return groundY - (roofLine(house, dx) + snow) * houseScale;
+  return groundY - (roofLine(house, dx) + snow) * cottageScale;
 }
 
 // Outline of the tree at x, or Infinity when x is not above it
 function treeY(x) {
-  const dx = Math.abs(x - tree.u * viewW) / houseScale;
+  const dx = Math.abs(x - tree.u * viewW) / (houseScale * tree.stretchX);
   if (dx >= TREE_HALF) return Infinity;
-  return groundY - (TREE_TOP - dx * (TREE_TOP - TREE_BASE) / TREE_HALF) * houseScale;
+  return groundY - (TREE_TOP - dx * (TREE_TOP - TREE_BASE) / TREE_HALF) * houseScale * tree.stretchY;
 }
 
 // Half the width of the tree at a height above the ground, both in tree units
@@ -565,11 +623,11 @@ function updateRoofs(dt) {
         const out = right ? 1 : -1;
         bits.push({
           type: "clump",
-          x: house.u * viewW + out * (half - rand(0, 8)) * houseScale,
-          y: groundY - (house.h - 6 + rand(0, 12)) * houseScale,
+          x: house.u * viewW + out * (half - rand(0, 8)) * cottageScale,
+          y: groundY - (house.h - 6 + rand(0, 12)) * cottageScale,
           vx: out * side.speed * rand(0.1, 0.45),
           vy: side.speed * 0.4,
-          r: rand(2.5, 5.5) * houseScale,
+          r: rand(2.5, 5.5) * cottageScale,
           age: 0, life: 600,
         });
       }
@@ -603,20 +661,95 @@ function updateTree(dt) {
     tree.shake = 8;
     shedTree(0.7);
   }
+  if (!tree.grabbing) {
+    tree.vy += (1 - tree.stretchY) * 0.11 * dt;
+    tree.vy *= Math.pow(0.84, dt);
+    tree.stretchY = clamp(tree.stretchY + tree.vy * dt, 0.45, 2.2);
+    if (Math.abs(1 - tree.stretchY) < 0.002 && Math.abs(tree.vy) < 0.002) {
+      tree.stretchY = 1;
+      tree.vy = 0;
+    }
+    tree.stretchX = 1 / Math.pow(tree.stretchY, 0.42);
+  }
+}
+
+function overTree(x, y) {
+  const dx = Math.abs(x - tree.u * viewW) / (houseScale * tree.stretchX);
+  const height = (groundY - y) / (houseScale * tree.stretchY);
+  if (height < 0 || height > TREE_TOP + 16) return false;
+  if (height < TREE_BASE) return dx < 16;
+  return dx < treeReach(height) + 6;
+}
+
+function overDoor(x, y) {
+  for (const house of houses) {
+    const dx = (x - house.u * viewW) / cottageScale;
+    const dy = (y - groundY) / cottageScale;
+    if (Math.abs(dx) <= 18 && dy >= -64 && dy <= 4) return house;
+  }
+  return null;
+}
+
+function toggleDoor(house) {
+  if (house.doorTarget === 0) {
+    house.doorTarget = 1;
+    house.doorCloser = null;
+    house.doorTimer = rand(380, 560);
+    // Warm puff of air escapes right when opened
+    for (let i = 0; i < 4; i++) {
+      bits.push({
+        type: "warm",
+        x: house.u * viewW + rand(-10, 10) * cottageScale,
+        y: groundY - rand(10, 48) * cottageScale,
+        vx: rand(-0.2, 0.2), vy: -rand(0.25, 0.55),
+        r: rand(4, 7) * cottageScale,
+        age: 0, life: rand(45, 75),
+      });
+    }
+    // If the cat is inside, let it come back out! Otherwise invite it in.
+    if (cat.state === "inside" && cat.home === house) {
+      releaseCat(house);
+    } else if (cat.state !== "inside" && !cat.petted) {
+      sendCatToDoor(house);
+    }
+  } else {
+    house.doorTarget = 0;
+    house.doorCloser = null;
+    house.doorTimer = 0;
+  }
+}
+
+function sendCatToDoor(house) {
+  cat.goalHouse = house;
+  cat.napping = false;
+  cat.target = house.u * viewW;
+  cat.dir = cat.target >= cat.x ? 1 : -1;
+  cat.state = "walk";
+}
+
+function releaseCat(house) {
+  cat.home = null;
+  cat.goalHouse = null;
+  cat.x = house.u * viewW;
+  cat.dir = house.u < 0.5 ? 1 : -1;
+  cat.target = clamp(cat.x + cat.dir * rand(90, 190), 50, viewW - 50);
+  cat.napping = false;
+  cat.state = "walk";
+  cat.wait = rand(220, 420);
 }
 
 // Scoops snow off the roofs around the cursor and returns the amount (px²)
 function brushRoofs(x, y) {
   let removed = 0;
   for (const house of houses) {
-    const middle = (x - house.u * viewW) / houseScale;
-    const reach = BRUSH_RADIUS / houseScale;
+    const middle = (x - house.u * viewW) / cottageScale;
+    const reach = BRUSH_RADIUS / cottageScale;
     for (let dx = Math.ceil(middle - reach); dx <= middle + reach; dx++) {
       const i = dx + house.half;
       if (i < 0 || i >= house.snow.length) continue;
-      const rest = groundY - roofLine(house, dx) * houseScale; // y of the bare roof here
-      if (y < rest - house.snow[i] * houseScale - BRUSH_RADIUS || y > rest + BRUSH_RADIUS) continue;
-      removed += house.snow[i] * houseScale * houseScale;
+      const rest = groundY - roofLine(house, dx) * cottageScale; // y of the bare roof here
+      if (y < rest - house.snow[i] * cottageScale - BRUSH_RADIUS || y > rest + BRUSH_RADIUS) continue;
+      removed += house.snow[i] * cottageScale * cottageScale;
       house.snow[i] = 0;
     }
   }
@@ -729,9 +862,9 @@ function growBalls(dt) {
 function overSnow(x, y) {
   const onGround = y >= surfaceY(x) - 6 && y <= groundY + 6 && groundY - surfaceY(x) > 2;
   return onGround || houses.some(h => {
-    const dx = (x - h.u * viewW) / houseScale;
+    const dx = (x - h.u * viewW) / cottageScale;
     const top = roofY(h, x);
-    const rest = groundY - roofLine(h, dx) * houseScale;
+    const rest = groundY - roofLine(h, dx) * cottageScale;
     return rest - top > 2 && y >= top - 6 && y <= rest + 6;
   });
 }
@@ -742,13 +875,22 @@ window.addEventListener("pointerdown", e => {
   lastMouse = { x, y };
   trail = [{ x, y, t: e.timeStamp }];
 
-  // A big ball that is being rolled comes first, then settled balls, the cat and loose snow
+  // A big ball that is being rolled comes first, then settled balls, doors, the cat, the tree and loose snow
   const found = ballUnder(x, y);
+  const doorHouse = !activeBall && overDoor(x, y);
   if (found && !(activeBall && activeBall.goal > BALL_MAX * 0.7)) {
     if (activeBall) dumpSnow(x, activeBall.goal * activeBall.goal * 2);
     heldBall = liftBall(found);
+  } else if (doorHouse) {
+    toggleDoor(doorHouse);
   } else if (!activeBall && overCat(x, y)) {
     petCat(60);
+  } else if (!activeBall && overTree(x, y)) {
+    tree.grabbing = true;
+    tree.grabStartY = y;
+    tree.grabStartStretch = tree.stretchY;
+    tree.moved = false;
+    tree.vy = 0;
   } else if (activeBall || overSnow(x, y)) {
     const removed = brushSnow(x, y) + brushRoofs(x, y);
     const { goal, angle } = activeBall || { goal: 0, angle: 0 };
@@ -765,6 +907,19 @@ window.addEventListener("pointermove", e => {
   lastMouse = to;
   trail.push({ x: to.x, y: to.y, t: e.timeStamp });
   trail = trail.filter(p => e.timeStamp - p.t < 90);
+
+  if (tree.grabbing) {
+    const dy = tree.grabStartY - to.y;
+    if (Math.abs(dy) > 4) tree.moved = true;
+    const prev = tree.stretchY;
+    const target = clamp(tree.grabStartStretch + dy / (140 * houseScale), 0.52, 2.0);
+    tree.stretchY += (target - tree.stretchY) * 0.55;
+    tree.stretchX = 1 / Math.pow(tree.stretchY, 0.42);
+    if (Math.abs(tree.stretchY - prev) > 0.025 && (tree.stretchY > 1.25 || tree.stretchY < 0.78)) {
+      shedTree(0.08);
+    }
+    return;
+  }
 
   // Walk the path in small steps so fast swipes leave no gaps
   const distance = Math.hypot(to.x - from.x, to.y - from.y);
@@ -789,6 +944,10 @@ window.addEventListener("pointermove", e => {
         if (!onSnowman) petCat(distance / steps);
         continue;
       }
+      if (overDoor(x, y) || overTree(x, y)) {
+        activeBall = null;
+        continue;
+      }
     }
 
     if (inSnowZone(y)) {
@@ -800,6 +959,18 @@ window.addEventListener("pointermove", e => {
 });
 
 function releaseBall(e) {
+  if (tree.grabbing) {
+    tree.grabbing = false;
+    if (!tree.moved) {
+      // Quick tap gives the tree a playful bounce
+      tree.vy = 0.14;
+      tree.shake = 14;
+      shedTree(0.25);
+    } else if (tree.stretchY > 1.22 || tree.stretchY < 0.8) {
+      tree.shake = 18;
+      shedTree(0.45);
+    }
+  }
   if (heldBall) {
     // Speed over the last moments before letting go, in px per frame
     const first = trail[0], last = trail[trail.length - 1];
@@ -829,11 +1000,12 @@ document.documentElement.addEventListener("pointerleave", () => {
 
 function updateCursor() {
   let style = "";
-  if (heldBall) style = "grabbing";
+  if (heldBall || tree.grabbing) style = tree.grabbing ? "ns-resize" : "grabbing";
   else if (lastMouse) {
     const { x, y } = lastMouse;
     if (activeBall || ballUnder(x, y)) style = "grab";
-    else if (overCat(x, y)) style = "pointer";
+    else if (overDoor(x, y) || overCat(x, y)) style = "pointer";
+    else if (overTree(x, y)) style = "ns-resize";
     else if (overSnow(x, y)) style = "grab";
   }
   if (document.documentElement.style.cursor !== style) document.documentElement.style.cursor = style;
@@ -848,7 +1020,16 @@ function updateThrown(dt) {
     b.vy += GRAVITY * dt;
 
     // Move in small steps so a fast ball cannot skip through a wall
-    const steps = Math.max(1, Math.ceil(Math.hypot(b.vx, b.vy) * dt / 6));
+    const speed = Math.hypot(b.vx, b.vy);
+    const steps = Math.max(1, Math.ceil(speed * dt / 6));
+    if (speed > 6 && Math.random() < 0.6 * dt) {
+      bits.push({
+        type: "powder", x: b.x + rand(-b.r * 0.4, b.r * 0.4), y: b.y + rand(-b.r * 0.4, b.r * 0.4),
+        vx: -b.vx * 0.08 + rand(-0.4, 0.4), vy: -b.vy * 0.08 + rand(-0.3, 0.3),
+        r: rand(0.9, Math.max(1.2, b.r * 0.22)),
+        age: 0, life: rand(14, 26),
+      });
+    }
     for (let s = 0; s < steps; s++) {
       const fromX = b.x, fromY = b.y;
       b.x += b.vx * dt / steps;
@@ -877,7 +1058,7 @@ function hitSomething(b, fromX, fromY) {
     // Came down on the roof: the snow joins the pile up there
     const before = roofY(house, fromX);
     if (before !== Infinity && fromY <= before) {
-      const i = Math.floor((b.x - house.u * viewW) / houseScale + house.half);
+      const i = Math.floor((b.x - house.u * viewW) / cottageScale + house.half);
       raise(house.snow, i, b.r * 0.9, 18, () => Infinity);
       house.shake = 10;
       burst(b, 0);
@@ -885,9 +1066,9 @@ function hitSomething(b, fromX, fromY) {
     }
 
     // Hit the front. A ball thrown from right before the wall needs a moment to reach it.
-    const dx = (b.x - house.u * viewW) / houseScale;
+    const dx = (b.x - house.u * viewW) / cottageScale;
     if (!b.gentle && b.age > 8 && b.y < groundY - b.r && Math.abs(dx) < house.w / 2 - 14) {
-      addSplat(house, dx, (b.y - groundY) / houseScale, b.r / houseScale);
+      addSplat(house, dx, (b.y - groundY) / cottageScale, b.r / cottageScale);
       house.shake = 16;
       for (const side of house.sides) side.limit -= 2; // knocks can set off the roof snow
       for (const win of house.windows) if (win.visitor) win.visitor.startled = 100;
@@ -897,11 +1078,12 @@ function hitSomething(b, fromX, fromY) {
   }
 
   // The tree shakes off its snow when hit
-  const dx = (b.x - tree.u * viewW) / houseScale;
-  const height = (groundY - b.y) / houseScale;
+  const dx = (b.x - tree.u * viewW) / (houseScale * tree.stretchX);
+  const height = (groundY - b.y) / (houseScale * tree.stretchY);
   if (!b.gentle && b.age > 8 && height > TREE_BASE + 4 && Math.abs(dx) < treeReach(height) - 6) {
     addSplat(tree, dx, -height, b.r * 0.7 / houseScale);
     tree.shake = 24;
+    tree.vy -= 0.04;
     shedTree(0.9);
     burst(b, -Math.sign(b.vx));
     return true;
@@ -980,14 +1162,16 @@ function updateBits(dt) {
       p.x += Math.sin(p.age * 0.08 + p.r) * 0.4 * dt;
       return p.age < p.life;
     }
-    if (p.type === "smoke" || p.type === "z") {
-      p.vx += 0.002 * dt; // a light breeze
+    if (p.type === "z" || p.type === "warm") {
+      if (p.type === "z") p.vx += 0.002 * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       return p.age < p.life;
     }
 
-    p.vy += GRAVITY * (p.type === "clump" ? 0.8 : 0.4) * dt;
+    const drag = p.type === "powder" ? Math.pow(0.96, dt) : 1;
+    p.vx *= drag;
+    p.vy = p.vy * drag + GRAVITY * (p.type === "clump" ? 0.8 : 0.35) * dt;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     if (p.y < surfaceY(p.x)) return p.age < p.life;
@@ -1060,12 +1244,14 @@ function stackBelow(b) {
 
 function placeBall(b) {
   // Dropped on top: becomes the next tier. offX and offY ease to zero, so it glides into place.
-  const ball = { r: b.r, goal: b.goal, angle: b.angle, offX: 0, offY: 0 };
+  const ball = { r: b.r, goal: b.goal, angle: b.angle, offX: 0, offY: 0, squash: 0.16, squashAge: 0 };
   let target = stackBelow(b);
 
   if (target) {
     const below = target.balls[target.balls.length - 1];
     ball.goal = ball.r = Math.min(ball.goal, below.goal * TIER_SHRINK);
+    below.squash = Math.max(below.squash || 0, 0.14);
+    below.squashAge = 0;
     target.balls.push(ball);
   } else {
     // Put down against another ball: the two become one bigger ball
@@ -1073,6 +1259,8 @@ function placeBall(b) {
       Math.abs(stackX(s) - b.x) < (s.balls[0].r + b.r) * 0.95 && !isAbove(b, s));
     if (touching) {
       touching.balls[0].goal = mergedRadius(touching.balls[0].goal, b.goal);
+      touching.balls[0].squash = 0.14;
+      touching.balls[0].squashAge = 0;
       return;
     }
     target = { u: findFreeX(b.x, b.goal) / viewW, balls: [ball] };
@@ -1099,10 +1287,17 @@ function findFreeX(x, r) {
 
 function updateStacks(dt) {
   const ease = Math.pow(0.78, dt);
+  const settle = Math.pow(0.88, dt);
   for (const s of stacks) {
     for (const b of s.balls) {
       b.offX *= ease;
       b.offY *= ease;
+      if (b.squash > 0.002) {
+        b.squash *= settle;
+        b.squashAge = (b.squashAge || 0) + dt;
+      } else {
+        b.squash = 0;
+      }
     }
   }
 }
@@ -1124,25 +1319,48 @@ function drawFlakes(near) {
 
 function drawGround() {
   const packed = ctx.createLinearGradient(0, groundY, 0, viewH);
-  packed.addColorStop(0, "#9dafe0");
-  packed.addColorStop(1, "#6f81bf");
+  packed.addColorStop(0, "#8699cf");
+  packed.addColorStop(1, "#5264a3");
   ctx.fillStyle = packed;
   ctx.fillRect(0, groundY, viewW, GROUND_HEIGHT);
 }
 
 // A low bank of snow in the foreground gives the light something to fall behind
 function drawBank() {
-  const snow = ctx.createLinearGradient(0, groundY + 18, 0, viewH);
-  snow.addColorStop(0, "#c2cef3");
-  snow.addColorStop(1, "#7f90cb");
+  const snow = ctx.createLinearGradient(0, groundY + 14, 0, viewH);
+  snow.addColorStop(0, "#aebce8");
+  snow.addColorStop(1, "#6374b3");
   ctx.fillStyle = snow;
   ctx.beginPath();
   ctx.moveTo(0, viewH);
   for (let x = 0; x <= viewW + 6; x += 6) {
-    ctx.lineTo(x, groundY + 29 + 6 * Math.sin(x / 190 + 1) + 3 * Math.sin(x / 67));
+    ctx.lineTo(x, groundY + 21 + 5 * Math.sin(x / 190 + 1) + 2.5 * Math.sin(x / 67));
   }
   ctx.lineTo(viewW + 6, viewH);
   ctx.fill();
+
+  // Subtle moonlight sparkles across the snow
+  ctx.fillStyle = "#ffffff";
+  for (const g of glints) {
+    const pulse = Math.pow(Math.max(0, Math.sin(clock * g.speed + g.phase)), 8);
+    if (pulse < 0.08) continue;
+    const x = g.u * viewW;
+    const y = groundY + g.depth * GROUND_HEIGHT;
+    const s = g.size * (0.6 + pulse * 0.8);
+    ctx.globalAlpha = pulse * 0.65;
+    ctx.beginPath();
+    ctx.moveTo(x, y - s * 1.6);
+    ctx.lineTo(x + s * 0.35, y - s * 0.35);
+    ctx.lineTo(x + s * 1.6, y);
+    ctx.lineTo(x + s * 0.35, y + s * 0.35);
+    ctx.lineTo(x, y + s * 1.6);
+    ctx.lineTo(x - s * 0.35, y + s * 0.35);
+    ctx.lineTo(x - s * 1.6, y);
+    ctx.lineTo(x - s * 0.35, y - s * 0.35);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
 }
 
 function drawPile() {
@@ -1167,10 +1385,13 @@ function drawLightPools() {
   for (const house of houses) {
     for (const win of house.windows) {
       if (win.room === "attic") continue;
-      const x = house.u * viewW + win.x * houseScale;
-      const reach = win.w * houseScale * 1.5;
+      const x = house.u * viewW + win.x * cottageScale;
+      const reach = win.w * cottageScale * 1.5;
       const color = win.room === "fire" ? "255, 168, 74" : "255, 206, 120";
       lightPool(x, reach, color, 0.85 * windowGlow(house, win));
+    }
+    if (house.doorOpen > 0.02) {
+      lightPool(house.u * viewW, 60 * cottageScale, "255, 200, 108", 0.95 * house.doorOpen);
     }
   }
 
@@ -1279,7 +1500,17 @@ function drawStacks() {
     s.balls.forEach((b, tier) => {
       x = stackX(s) + b.offX;
       y = groundY - tierHeight(s, tier) + b.offY;
-      drawBall(x, y, b.r, b.angle);
+      if (b.squash) {
+        const bounce = b.squash * Math.cos((b.squashAge || 0) * 0.42);
+        const sx = 1 + bounce, sy = 1 - bounce;
+        ctx.save();
+        ctx.translate(x, y + b.r);
+        ctx.scale(sx, sy);
+        drawBall(0, -b.r, b.r, b.angle);
+        ctx.restore();
+      } else {
+        drawBall(x, y, b.r, b.angle);
+      }
     });
 
     // x and y now point at the top tier, which is the head of a full stack
@@ -1300,17 +1531,21 @@ function drawHouse(house) {
   // Work in house units with the origin at the middle of the doorstep
   ctx.save();
   ctx.translate(house.u * viewW + Math.sin(house.shake * 1.9) * house.shake * 0.12, groundY);
-  ctx.scale(houseScale, houseScale);
+  ctx.scale(cottageScale, cottageScale);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
-  // Chimney with drifting smoke
+  // Chimney with rising smoke
   const chimneyX = w * 0.24, chimneyTop = -h - roof * 0.92;
-  for (let i = 0; i < 5; i++) {
-    const t = (clock / 420 + i / 5 + house.u) % 1;
-    ctx.fillStyle = `rgba(200, 200, 205, ${0.2 * (1 - t) * Math.min(1, t * 6)})`;
+  for (let i = 0; i < 7; i++) {
+    const t = (clock / 460 + i / 7 + house.u) % 1;
+    const drift = t * 18 + Math.sin(t * 5.2 + i + clock * 0.008) * (4 + t * 5);
+    const alpha = 0.24 * (1 - t) * Math.min(1, t * 5);
+    const warm = Math.max(0, 1 - t * 3.5);
+    const r = Math.round(mix(205, 240, warm)), g = Math.round(mix(210, 224, warm)), b = Math.round(mix(222, 206, warm));
+    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha})`;
     ctx.beginPath();
-    ctx.arc(chimneyX + 10 + Math.sin(t * 5 + i) * 6 + t * 18, chimneyTop - 6 - t * 75, 5 + t * 12, 0, Math.PI * 2);
+    ctx.arc(chimneyX + 10 + drift, chimneyTop - 5 - t * 84, 4.5 + t * 14, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.fillStyle = house.trim;
@@ -1451,12 +1686,27 @@ function drawTree() {
     }
   });
 
-  // Star
-  const halo = ctx.createRadialGradient(0, -228, 2, 0, -228, 40);
-  halo.addColorStop(0, `rgba(255, 220, 120, ${0.45 + 0.1 * Math.sin(clock * 0.04)})`);
+  // Star with soft pulsing rays
+  const starPulse = 0.45 + 0.14 * Math.sin(clock * 0.045);
+  const halo = ctx.createRadialGradient(0, -228, 2, 0, -228, 44);
+  halo.addColorStop(0, `rgba(255, 220, 120, ${starPulse})`);
   halo.addColorStop(1, "rgba(255, 220, 120, 0)");
   ctx.fillStyle = halo;
-  ctx.fillRect(-40, -268, 80, 80);
+  ctx.fillRect(-44, -272, 88, 88);
+  ctx.save();
+  ctx.translate(0, -228);
+  ctx.rotate(clock * 0.0025);
+  ctx.strokeStyle = `rgba(255, 232, 160, ${starPulse * 0.45})`;
+  ctx.lineWidth = 1.4;
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 4;
+    const len = 18 + Math.sin(clock * 0.06 + i * 1.6) * 4;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * -len, Math.sin(a) * -len);
+    ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+    ctx.stroke();
+  }
+  ctx.restore();
   ctx.fillStyle = "#ffd75e";
   ctx.beginPath();
   for (let i = 0; i < 10; i++) {
@@ -1470,24 +1720,25 @@ function drawTree() {
   splats.filter(s => s.wall === tree).forEach(drawSplat);
 
   // Presents
-  drawGift(-44, 38, 40, "#c8393b", "#ffd98a");
-  drawGift(30, 32, 34, "#3d6fb0", "#f3f6fa");
+  drawGift(-38, 25, 26, "#c8393b", "#ffd98a");
+  drawGift(26, 21, 22, "#3d6fb0", "#f3f6fa");
   ctx.restore();
 }
 
 function drawGift(x, w, h, color, ribbon) {
+  const s = h / 40;
   ctx.fillStyle = color;
   ctx.fillRect(x - w / 2, -h, w, h);
   ctx.fillStyle = "rgba(0, 0, 0, 0.15)"; // shadow under the lid
-  ctx.fillRect(x - w / 2, -h + 9, w, 2);
+  ctx.fillRect(x - w / 2, -h + 9 * s, w, 2 * s);
   ctx.fillStyle = ribbon;
-  ctx.fillRect(x - 2.5, -h, 5, h);
+  ctx.fillRect(x - 2.5 * s, -h, 5 * s, h);
   ctx.strokeStyle = ribbon;
-  ctx.lineWidth = 2.5;
+  ctx.lineWidth = 2.5 * s;
   ctx.beginPath();
-  ctx.ellipse(x - 6, -h - 4, 6, 3.5, 0.5, 0, Math.PI * 2);
-  ctx.moveTo(x + 12, -h - 4);
-  ctx.ellipse(x + 6, -h - 4, 6, 3.5, -0.5, 0, Math.PI * 2);
+  ctx.ellipse(x - 6 * s, -h - 4 * s, 6 * s, 3.5 * s, 0.5, 0, Math.PI * 2);
+  ctx.moveTo(x + 12 * s, -h - 4 * s);
+  ctx.ellipse(x + 6 * s, -h - 4 * s, 6 * s, 3.5 * s, -0.5, 0, Math.PI * 2);
   ctx.stroke();
 }
 
@@ -1540,17 +1791,23 @@ function drawBits() {
   for (const p of bits) {
     const fade = Math.min(1, (p.life - p.age) / 20);
     if (p.type === "heart") {
-      ctx.globalAlpha = fade;
+      const pop = smooth(Math.min(1, p.age / 10));
+      const scale = 0.35 + 0.65 * pop;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.scale(scale, scale);
+      ctx.globalAlpha = fade * pop;
       ctx.fillStyle = "#f0647a";
       ctx.beginPath();
-      ctx.moveTo(p.x, p.y + p.r);
-      ctx.bezierCurveTo(p.x - p.r * 1.8, p.y - p.r * 0.2, p.x - p.r * 0.8, p.y - p.r * 1.4, p.x, p.y - p.r * 0.4);
-      ctx.bezierCurveTo(p.x + p.r * 0.8, p.y - p.r * 1.4, p.x + p.r * 1.8, p.y - p.r * 0.2, p.x, p.y + p.r);
+      ctx.moveTo(0, p.r);
+      ctx.bezierCurveTo(-p.r * 1.8, -p.r * 0.2, -p.r * 0.8, -p.r * 1.4, 0, -p.r * 0.4);
+      ctx.bezierCurveTo(p.r * 0.8, -p.r * 1.4, p.r * 1.8, -p.r * 0.2, 0, p.r);
       ctx.fill();
-    } else if (p.type === "smoke") {
+      ctx.restore();
+    } else if (p.type === "warm") {
       const t = p.age / p.life;
-      ctx.globalAlpha = 0.3 * (1 - t) * Math.min(1, p.age / 8);
-      oval("#e6eaf6", p.x, p.y, p.r * (1 + t * 4), p.r * (1 + t * 4));
+      ctx.globalAlpha = 0.22 * (1 - t) * Math.min(1, p.age / 10);
+      oval("#ffe6b8", p.x, p.y, p.r * (1 + t * 1.4), p.r * (1 + t * 1.4));
     } else if (p.type === "z") {
       const t = p.age / p.life;
       ctx.globalAlpha = Math.sin(Math.PI * t) * 0.9;
@@ -1662,22 +1919,6 @@ function drawWindow(house, win) {
     ctx.roundRect(-w / 2 - 3, bottom - house.cap * 0.4, w + 6, house.cap * 0.4 + 0.8, 1.2);
     ctx.fill();
   }
-
-  // The pane swings outward while somebody smokes
-  if (win.open > 0.02) {
-    const swing = w * 0.24 * win.open;
-    ctx.fillStyle = "rgba(214, 226, 255, 0.28)";
-    ctx.strokeStyle = "#f1e7d6";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(w / 2, pane);
-    ctx.lineTo(w / 2 + swing, pane - 3 * win.open);
-    ctx.lineTo(w / 2 + swing, bottom + 3 * win.open);
-    ctx.lineTo(w / 2, bottom);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
   ctx.restore();
 }
 
@@ -1732,6 +1973,11 @@ function drawRoom(house, { room, w, h }, pane) {
     ctx.beginPath();
     ctx.roundRect(-7.5, bottom - 14, 15, 15, [6, 6, 0, 0]);
     ctx.fill();
+    const hearthGlow = ctx.createRadialGradient(0, bottom - 6, 1, 0, bottom - 6, 18);
+    hearthGlow.addColorStop(0, `rgba(255, 160, 60, ${0.42 * flicker(house)})`);
+    hearthGlow.addColorStop(1, "rgba(255, 120, 40, 0)");
+    ctx.fillStyle = hearthGlow;
+    ctx.fillRect(-18, bottom - 24, 36, 24);
     drawFlames(house, bottom, 1);
     ctx.fillStyle = "#6d3f26";
     ctx.fillRect(-14.5, bottom - 22.5, 29, 3);
@@ -1769,10 +2015,10 @@ function drawFlames(house, y, size) {
 }
 
 /* ------------------------------------------------------------------ *
- *  People: they walk past, or stop at a window for coffee, wine or a smoke
+ *  People: they walk past, or stop at a window for coffee or wine
  * ------------------------------------------------------------------ */
-const ACTIONS = ["coffee", "wine", "smoke", "pass"];
-const RAISE = 26, HOLD = 66, LOWER = 96; // stages of a sip or a drag (frames)
+const ACTIONS = ["coffee", "wine", "pass"];
+const RAISE = 26, HOLD = 66, LOWER = 96; // stages of a sip (frames)
 
 function updateHouses(dt) {
   night = (night + dt / NIGHT_LENGTH) % 1;
@@ -1793,8 +2039,6 @@ function updateHouses(dt) {
       // Someone awake late at night switches the lamp on for a while
       const lit = (night > win.on && night < win.off) || (v && v.action !== "pass");
       win.light += ((lit ? 1 : 0) - win.light) * (1 - Math.pow(0.94, dt));
-      const airing = v && v.action === "smoke" && v.phase === "stay";
-      win.open += ((airing ? 1 : 0) - win.open) * (1 - Math.pow(0.92, dt));
     }
     if (empty && (house.nextVisit -= dt) <= 0) inviteVisitor(house);
   }
@@ -1820,7 +2064,7 @@ function inviteVisitor(house) {
     x: -dir * (win.w / 2 + 14),
     hand: win.room === "fire" ? -Math.sign(spot) : dir,
     face: dir, stride: 0, stay: rand(1000, 1600),
-    next: 110, sip: 0, lift: 0, level: 1, exhale: 0, startled: 0,
+    next: 110, sip: 0, lift: 0, level: 1, startled: 0,
   };
 }
 
@@ -1845,31 +2089,14 @@ function updateVisitor(house, win, dt) {
       v.sip = 0;
       v.next = rand(110, 240);
       v.level = Math.max(0.2, v.level - 0.14);
-      if (v.action === "smoke") v.exhale = 55;
     }
-  } else if (v.stay <= 0 && v.exhale <= 0) {
+  } else if (v.stay <= 0) {
     v.phase = "out";
     v.dir = Math.random() < 0.5 ? 1 : -1;
   } else if ((v.next -= dt) <= 0) {
     v.sip = 0.1;
   }
   v.lift = smooth(v.sip / RAISE) * (1 - smooth((v.sip - HOLD) / (LOWER - HOLD)));
-
-  // Smoke drifts out of the open window
-  if (v.exhale > 0) {
-    v.exhale -= dt;
-    if (Math.random() < 0.32 * dt) {
-      const size = (win.h - win.transom) / 37;
-      bits.push({
-        type: "smoke",
-        x: house.u * viewW + (win.x + v.x) * houseScale,
-        y: groundY + (win.y + win.h / 2 - 17 * size) * houseScale,
-        vx: rand(-0.12, 0.3) * houseScale, vy: -rand(0.22, 0.5) * houseScale,
-        r: rand(1.4, 2.2) * houseScale,
-        age: 0, life: rand(90, 150),
-      });
-    }
-  }
 }
 
 // Bust of a person with the origin in the middle of the sill
@@ -1877,13 +2104,14 @@ function drawPerson(v) {
   const { skin, hair, style, sweater, shade, knit } = v.who;
   const shock = v.startled / 100;
   const bob = v.phase === "stay"
-    ? 0.4 * Math.sin(clock * 0.03) + 2.5 * Math.max(0, shock - 0.8) * 5 * 0.4
+    ? 0.45 * Math.sin(clock * 0.03) + 0.55 * v.lift + 2.5 * Math.max(0, shock - 0.8) * 5 * 0.4
     : Math.abs(Math.sin(v.stride)) * 1.3;
   const turn = v.face * 2.3; // the face shifts sideways while walking
   const head = -20.5;
 
   ctx.save();
   ctx.translate(0, -bob);
+  if (v.phase === "stay" && v.lift > 0.01) ctx.rotate(v.hand * v.lift * 0.045);
 
   // Hair behind the head
   if (style === "bun") {
@@ -1991,7 +2219,7 @@ function drawPerson(v) {
 function drawHeldItem(v, turn) {
   const { skin, sweater, shade } = v.who;
   const { action, lift, level, hand: side } = v;
-  const reach = { coffee: [4.6, -13.6], wine: [5, -9.4], smoke: [4.8, -15.4] }[action];
+  const reach = { coffee: [4.6, -13.6], wine: [5, -9.4] }[action];
   const x = side * mix(8.6, reach[0], lift) + turn * lift;
   const y = mix(-5.4, reach[1], lift);
 
@@ -2053,19 +2281,6 @@ function drawHeldItem(v, turn) {
     ctx.restore();
     bowl();
     ctx.stroke();
-  } else {
-    // The glowing end points away from the face
-    const drag = lift > 0.95 ? 1 : 0;
-    ctx.rotate(-side * mix(0.5, 0.1, lift));
-    drawSteam(side * 5.6, -2.2, 0.8);
-    ctx.strokeStyle = "#fdfaf2";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(-side * 1.6, -1.8);
-    ctx.lineTo(side * 5, -1.8);
-    ctx.stroke();
-    oval(`rgba(255, 120, 40, ${0.35 + 0.35 * drag})`, side * 5.4, -1.8, 1.8 + drag * 0.6, 1.8 + drag * 0.6);
-    oval(drag ? "#ffd27a" : "#ff6a2a", side * 5.4, -1.8, 0.95, 0.95);
   }
   ctx.restore();
 
@@ -2088,7 +2303,7 @@ function drawSteam(x, y, alpha) {
 
 /* ------------------------------------------------------------------ *
  *  Cat: strolls on top of the snow and leaves paw prints, then curls up
- *  under the tree. Stroke it with the cursor and it wakes up to purr.
+ *  under the tree. Stroke it with the cursor to wake it up.
  * ------------------------------------------------------------------ */
 const FUR = "#dd8a45", FUR_DARK = "#b9682c", FUR_LIGHT = "#fbe9d2";
 
@@ -2127,7 +2342,17 @@ function updateCat(dt) {
       cat.sinceStep = 0;
       const last = prints[prints.length - 1];
       const x = cat.x - cat.dir * 8 * catScale;
-      prints.push({ u: x / viewW, dir: cat.dir, near: !last || !last.near, height: groundY - surfaceY(x), age: 0 });
+      const depth = groundY - surfaceY(x);
+      prints.push({ u: x / viewW, dir: cat.dir, near: !last || !last.near, height: depth, age: 0 });
+      if (depth > 3) {
+        for (let i = 0; i < 2; i++) {
+          bits.push({
+            type: "powder", x, y: surfaceY(x),
+            vx: -cat.dir * rand(0.25, 0.9), vy: -rand(0.4, 1.1),
+            r: rand(0.8, 1.5), age: 0, life: rand(18, 30),
+          });
+        }
+      }
     }
     if ((cat.target - cat.x) * cat.dir <= 0) {
       cat.state = cat.napping ? "sleep" : "sit";
@@ -2184,8 +2409,7 @@ function drawPrints() {
 
 function drawCat() {
   ctx.save();
-  const purr = cat.petted ? Math.sin(clock * 1.5) * 0.4 : 0;
-  ctx.translate(cat.x + purr, groundY - cat.y);
+  ctx.translate(cat.x, groundY - cat.y);
   ctx.scale(cat.dir * catScale, catScale); // drawn facing right, mirrored when facing left
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -2213,15 +2437,16 @@ function oval(color, x, y, rx, ry) {
 
 function drawSittingCat() {
   const sway = Math.sin(clock * 0.04);
+  const breath = Math.sin(clock * 0.045) * 0.45;
   drawTail(-7, -4, -20, -2, -19 + sway * 3, -15 - sway * 2);
 
-  oval(FUR, -1, -11, 9.5, 11.5);        // haunches
-  oval(FUR, 2, -16, 7, 11);             // chest
-  oval(FUR_LIGHT, 4.5, -13, 4, 8);
-  oval(FUR_LIGHT, 2, -1.5, 3, 2);       // paws
+  oval(FUR, -1, -11, 9.5, 11.5);                   // haunches
+  oval(FUR, 2, -16 - breath * 0.5, 7 + breath * 0.3, 11 + breath * 0.5); // chest
+  oval(FUR_LIGHT, 4.5, -13 - breath * 0.4, 4, 8 + breath * 0.3);
+  oval(FUR_LIGHT, 2, -1.5, 3, 2);                  // paws
   oval(FUR_LIGHT, 7, -1.5, 3, 2);
 
-  ctx.strokeStyle = FUR_DARK;           // stripes
+  ctx.strokeStyle = FUR_DARK;                      // stripes
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   for (const y of [-17, -12.5, -8]) {
@@ -2232,7 +2457,7 @@ function drawSittingCat() {
 
   // Nuzzles toward the hand while being petted
   const lean = cat.petted && lastMouse ? clamp((lastMouse.x - cat.x) * cat.dir * 0.12, -2.5, 2.5) : 0;
-  drawCatHead(3 + lean, -30 + (cat.petted ? Math.sin(clock * 0.15) : 0));
+  drawCatHead(3 + lean, -30 - breath * 0.8 + (cat.petted ? Math.sin(clock * 0.15) : 0));
 }
 
 function drawWalkingCat() {
@@ -2298,13 +2523,16 @@ function drawSleepingCat() {
 }
 
 function drawCatHead(x, y) {
-  // Ears
+  // Ears (with an occasional little twitch)
+  const twitchCycle = clock % 340;
+  const twitch = twitchCycle < 14 ? Math.sin(twitchCycle * Math.PI / 7) * 1.6 : 0;
   for (const side of [-1, 1]) {
+    const tipShift = side === -1 ? twitch : 0;
     for (const [color, size] of [[FUR, 1], ["#f2b0a0", 0.5]]) {
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.moveTo(x + side * (5 + 3.2 * size), y - 4);
-      ctx.lineTo(x + side * 6.5, y - 6 - 7 * size);
+      ctx.lineTo(x + side * 6.5 + tipShift, y - 6 - 7 * size + Math.abs(tipShift) * 0.4);
       ctx.lineTo(x + side * (5 - 3.2 * size), y - 7);
       ctx.closePath();
       ctx.fill();
@@ -2377,11 +2605,11 @@ function drawCatHead(x, y) {
 }
 
 /* ------------------------------------------------------------------ *
- *  Sound: wind, fire and purring, all shaped from noise. Silent until the
- *  button is clicked, because browsers only allow sound after a click.
+ *  Sound: crackling fire shaped from noise. Silent until the button
+ *  is clicked, because browsers only allow sound after a click.
  * ------------------------------------------------------------------ */
 const soundButton = document.getElementById("sound");
-let sound = null; // { ac, master, noise, purr, on, purring }
+let sound = null; // { ac, master, noise, on }
 
 function buildSound(ac) {
   const noise = ac.createBuffer(1, ac.sampleRate * 5, ac.sampleRate);
@@ -2418,27 +2646,12 @@ function buildSound(ac) {
 
   const master = gain(0, ac.destination);
 
-  // Wind: soft noise that slowly changes pitch and strength
-  const wind = gain(0.17, master);
-  const pitch = filter("bandpass", 330, 0.8, filter("lowpass", 800, 0.5, wind));
-  playNoise(pitch);
-  swing(0.07, 120, pitch.frequency);
-  swing(0.045, 0.07, wind.gain);
-
   // Fire: a low murmur. crackle() adds the snaps.
   const murmur = gain(0.28, master);
   playNoise(filter("lowpass", 130, 0.5, murmur));
   swing(0.8, 0.07, murmur.gain);
 
-  // Purr: noise that pulses 26 times a second and swells with every breath
-  const purr = gain(0, master);
-  const breath = gain(0.65, purr);
-  swing(0.55, 0.3, breath.gain);
-  const pulse = gain(0.5, breath);
-  swing(26, 0.5, pulse.gain);
-  playNoise(filter("lowpass", 240, 1, pulse));
-
-  return { ac, master, noise, purr, on: false, purring: false };
+  return { ac, master, noise, on: false };
 }
 
 // A short snap of the fire. strength runs from 0 to 1.
@@ -2457,13 +2670,6 @@ function crackle(strength) {
   volume.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + length);
   source.connect(tone).connect(volume).connect(master);
   source.start(ac.currentTime, Math.random() * 4.5, length);
-}
-
-function updatePurr() {
-  const purring = cat.petted > 0;
-  if (!sound || sound.purring === purring) return;
-  sound.purring = purring;
-  sound.purr.gain.setTargetAtTime(purring ? 0.85 : 0, sound.ac.currentTime, purring ? 0.12 : 0.35);
 }
 
 // The audio engine only runs while it can be heard
@@ -2495,6 +2701,7 @@ function frame(now) {
   lastTime = now;
   clock += dt;
 
+  updateAtmosphere(dt);
   updateFlakes(dt);
   settlePile();
   updateRoofs(dt);
@@ -2506,7 +2713,6 @@ function frame(now) {
   updateHouses(dt);
   updateCat(dt);
   updatePrints(dt);
-  updatePurr();
   updateCursor();
 
   // Back to front
