@@ -37,66 +37,11 @@
     color: #97958c;
     user-select: none;
   }
-
-  .prompt {
-    position: fixed;
-    left: 50%;
-    bottom: clamp(24px, 12vh, 120px);
-    transform: translateX(-50%);
-    width: min(calc(100vw - 32px), 720px);
-    padding: 18px 18px 14px;
-    background: #262624;
-    border: 1px solid #3d3d3a;
-    border-radius: 22px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
-    cursor: text;
-  }
-
-  .prompt textarea {
-    display: block;
-    width: 100%;
-    min-height: 48px;
-    max-height: 200px;
-    background: transparent;
-    border: 0;
-    outline: 0;
-    resize: none;
-    color: inherit;
-    font: inherit;
-    font-size: 16px;
-    line-height: 24px;
-  }
-
-  .prompt textarea::placeholder { color: #97958c; }
-
-  /* Decorative icons that complete the chat box look */
-  .icons {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-top: 10px;
-  }
-
-  .icons svg { display: block; width: 32px; height: 32px; }
 </style>
 </head>
 <body>
 
-<p class="hint">Let the snow settle, then sweep your cursor along the top of the box to roll a snowball. Stack three to build a snowman.</p>
-
-<div class="prompt" id="prompt">
-  <textarea id="input" rows="2" placeholder="Reply to Claude..." aria-label="Reply to Claude" autofocus></textarea>
-  <div class="icons" aria-hidden="true">
-    <svg viewBox="0 0 32 32" fill="none" stroke="#b8b5a9" stroke-width="1.5" stroke-linecap="round">
-      <rect x="0.75" y="0.75" width="30.5" height="30.5" rx="8" stroke="#3d3d3a"/>
-      <path d="M16 10v12M10 16h12"/>
-    </svg>
-    <svg viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-      <rect width="32" height="32" rx="8" fill="#c6613f" stroke="none"/>
-      <path d="M16 22V10.5M11 15.5l5-5 5 5"/>
-    </svg>
-  </div>
-</div>
+<p class="hint">Let the snow settle, then sweep your cursor along the ground to roll a snowball. Stack three to build a snowman.</p>
 
 <canvas id="snow" aria-hidden="true"></canvas>
 
@@ -107,6 +52,9 @@
  *  Settings
  * ------------------------------------------------------------------ */
 const FLAKE_COUNT   = 140;   // falling snowflakes
+const GROUND_HEIGHT = 44;    // strip of earth at the bottom of the screen
+const NEAR_FLAKE    = 1.8;   // bigger flakes fall in front of the houses, smaller ones hit the roofs
+const ROOF_SNOW_MAX = 13;    // thickest snow layer on a roof (px)
 const MAX_PILE      = 28;    // tallest a snow column can get (px)
 const REPOSE        = 0.7;   // height difference neighbours tolerate before spilling
 const SPILL_RATE    = 0.25;  // share of the excess that spills per frame
@@ -124,29 +72,35 @@ const MAX_TIERS     = 3;
 /* ------------------------------------------------------------------ *
  *  State
  * ------------------------------------------------------------------ */
-const canvas    = document.getElementById("snow");
-const ctx       = canvas.getContext("2d");
-const promptBox = document.getElementById("prompt");
-const input     = document.getElementById("input");
+const canvas = document.getElementById("snow");
+const ctx    = canvas.getContext("2d");
 
-let viewW = 0, viewH = 0;
+let viewW = 0, viewH = 0; // viewport size
+let groundY = 0;          // the line that snow, houses, snowmen and the cat stand on
 
-// Prompt box in viewport coordinates. pileLeft is where the flat top edge starts.
-const box = { left: 0, right: 0, top: 0, bottom: 0, corner: 0, pileLeft: 0 };
-
-let snowPile   = new Float32Array(0); // snow height for each horizontal pixel
+let snowPile   = new Float32Array(0); // snow height for each horizontal pixel of the viewport
 let flakes     = [];
-let stacks     = [];                  // { u, balls }, u = 0..1 position along the pile
+let stacks     = [];                  // { u, balls }, u = 0..1 position across the viewport
 let activeBall = null;                // the snowball being rolled: { x, r, angle }
 let lastMouse  = null;
 let sweepRight = true;                // smoothing direction, flips every frame
 let lastTime   = 0;
+let clock      = 0;                   // running time in frames, drives smoke, tail and blinking
+
+// Sizes are in px at full scale. u is the position across the viewport.
+const houses = [
+  { u: 0.17, w: 190, h: 105, roof: 82, wall: "#8a4b3c", trim: "#6f3a2e", tiles: "#3b2f2c", door: "#3f6b5c", snow: 0 },
+  { u: 0.80, w: 164, h: 92,  roof: 74, wall: "#4d6678", trim: "#3e5464", tiles: "#2c3238", door: "#a8483c", snow: 0 },
+];
+let houseScale = 1;
+
+const cat = { x: 0, y: 0, dir: 1, walking: false, target: 0, wait: 300, stride: 0 };
 
 const rand  = (min, max) => min + Math.random() * (max - min);
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 
 /* ------------------------------------------------------------------ *
- *  Layout: keeps the canvas and prompt box coordinates in sync
+ *  Layout: keeps the canvas and snow in sync with the viewport
  * ------------------------------------------------------------------ */
 function syncLayout() {
   const w = window.innerWidth, h = window.innerHeight;
@@ -160,25 +114,23 @@ function syncLayout() {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  // Spread the falling flakes over the new viewport
+  // Spread the falling flakes over the new viewport and keep the cat in place
   if (viewW && viewH) {
     for (const f of flakes) {
       f.x *= w / viewW;
       f.y *= h / viewH;
     }
+    cat.x *= w / viewW;
+    cat.target *= w / viewW;
+  } else {
+    cat.x = w * 0.42;
   }
   viewW = w;
   viewH = h;
+  groundY = h - GROUND_HEIGHT;
+  houseScale = clamp(w / 1000, 0.5, 1);
 
-  const rect = promptBox.getBoundingClientRect();
-  box.left     = rect.left;
-  box.right    = rect.right;
-  box.top      = rect.top;
-  box.bottom   = rect.bottom;
-  box.corner   = parseFloat(getComputedStyle(promptBox).borderTopLeftRadius) || 0;
-  box.pileLeft = rect.left + box.corner;
-
-  resizePile(Math.max(2, Math.floor(rect.width - box.corner * 2)));
+  resizePile(Math.max(2, w));
 }
 
 // Stretches the existing height map onto the new width so no snow is lost
@@ -214,16 +166,9 @@ function resetFlake(f, y) {
 
 const flakeX = f => f.x + Math.sin(f.phase) * f.swaySize;
 
-// Height of the solid surface at x: snow on the flat edge, bare box at the rounded corners
+// Top of the snow at x
 function surfaceY(x) {
-  const inset = Math.min(x - box.left, box.right - x);
-  if (inset < 0) return Infinity;
-  if (inset < box.corner) {
-    const d = box.corner - inset;
-    return box.top + box.corner - Math.sqrt(box.corner * box.corner - d * d);
-  }
-  const i = clamp(Math.floor(x - box.pileLeft), 0, snowPile.length - 1);
-  return box.top - snowPile[i];
+  return groundY - snowPile[clamp(Math.floor(x), 0, snowPile.length - 1)];
 }
 
 function updateFlakes(dt) {
@@ -232,31 +177,50 @@ function updateFlakes(dt) {
     f.phase += f.swaySpeed * dt;
 
     const x = flakeX(f);
+
+    // Far flakes settle on the roofs
+    if (f.r < NEAR_FLAKE) {
+      const house = houses.find(h => {
+        const depth = f.y - roofY(h, x);
+        return depth >= 0 && depth <= f.vy * dt + 2;
+      });
+      if (house) {
+        house.snow = Math.min(ROOF_SNOW_MAX, house.snow + f.r * 0.15);
+        resetFlake(f);
+        continue;
+      }
+    }
+
     const surface = surfaceY(x);
 
-    if (f.y >= surface && f.y < box.bottom) {
+    if (f.y >= surface) {
       // Only flakes that just reached the surface add snow. Others were
-      // caught inside the box by a resize and simply start over.
+      // buried by a resize and simply start over.
       const justLanded = f.y - surface <= f.vy * dt + 2;
       if (justLanded) depositSnow(x, f.r);
-      resetFlake(f);
-    } else if (f.y - f.r > viewH) {
       resetFlake(f);
     }
   }
 }
 
+// Top of a snowy roof at x, or Infinity when x is not above the house
+function roofY(house, x) {
+  const half = house.w / 2 + 12;
+  const dx = Math.abs(x - house.u * viewW) / houseScale;
+  if (dx > half) return Infinity;
+  const height = house.h - 6 + (house.roof + 6) * (1 - dx / half);
+  return groundY - (height + house.snow) * houseScale;
+}
+
 // Tallest height allowed at column i. It never exceeds MAX_PILE, but rolls gently
-// and rounds off at the ends so a full pile looks like a drift, not a slab.
+// so a full pile looks like drifts, not a slab.
 function columnCap(i) {
-  const edge = Math.min(1, Math.min(i, snowPile.length - 1 - i) / 80);
-  const waves = 0.8 + 0.13 * Math.sin(i / 47) + 0.07 * Math.sin(i / 21 + 1);
-  return MAX_PILE * waves * Math.sin(edge * Math.PI / 2);
+  return MAX_PILE * (0.8 + 0.13 * Math.sin(i / 47) + 0.07 * Math.sin(i / 21 + 1));
 }
 
 // Raises the column under the flake, tapering off into its neighbours
 function depositSnow(x, r) {
-  const center = Math.floor(x - box.pileLeft);
+  const center = Math.floor(x);
   if (center < 0 || center >= snowPile.length) return;
 
   const spread = Math.round(r * 5);
@@ -285,36 +249,28 @@ function settlePile() {
     h[i + 1] += flow;
   }
   sweepRight = !sweepRight; // alternate so drifts do not lean to one side
-
-  // Snow slides off both ends, which tapers the drift toward the corners
-  for (const i of [0, n - 1]) {
-    h[i] -= Math.max(0, h[i] - REPOSE) * 0.5;
-  }
 }
 
 /* ------------------------------------------------------------------ *
  *  Cursor: clearing snow and rolling snowballs
  * ------------------------------------------------------------------ */
-function inSnowZone(x, y) {
-  return x >= box.pileLeft - BRUSH_RADIUS &&
-         x <= box.pileLeft + snowPile.length + BRUSH_RADIUS &&
-         y >= box.top - MAX_PILE - BRUSH_RADIUS &&
-         y <= box.top + BRUSH_RADIUS;
+function inSnowZone(y) {
+  return y >= groundY - MAX_PILE - BRUSH_RADIUS;
 }
 
 // Carves a round brush out of the pile and returns the amount removed (px²)
 function brushSnow(x, y) {
   let removed = 0;
-  const from = Math.max(0, Math.ceil(x - BRUSH_RADIUS - box.pileLeft));
-  const to   = Math.min(snowPile.length - 1, Math.floor(x + BRUSH_RADIUS - box.pileLeft));
+  y = Math.min(y, groundY); // a cursor over the earth still sweeps the snow above it
+  const from = Math.max(0, Math.ceil(x - BRUSH_RADIUS));
+  const to   = Math.min(snowPile.length - 1, Math.floor(x + BRUSH_RADIUS));
 
   for (let i = from; i <= to; i++) {
-    const dx = box.pileLeft + i - x;
+    const dx = i - x;
     const half = Math.sqrt(Math.max(0, BRUSH_RADIUS * BRUSH_RADIUS - dx * dx));
-    if (y - half > box.top) continue; // brush is fully below the top edge here
 
     // Everything above the bottom of the brush is swept away
-    const remaining = Math.max(0, box.top - (y + half));
+    const remaining = Math.max(0, groundY - (y + half));
     if (snowPile[i] > remaining) {
       removed += snowPile[i] - remaining;
       snowPile[i] = remaining;
@@ -331,14 +287,14 @@ function rollBall(x, removed) {
   const b = activeBall;
   b.r = Math.min(BALL_MAX, b.r + removed * BALL_GROWTH);
 
-  const nextX = clampToPile(x, b.r);
+  const nextX = clampToView(x, b.r);
   b.angle += (nextX - b.x) / b.r;
   b.x = nextX;
 }
 
-// Keeps a ball of radius r fully on the flat part of the edge
-function clampToPile(x, r) {
-  return clamp(x, box.pileLeft + r, box.pileLeft + snowPile.length - r);
+// Keeps a ball of radius r fully inside the viewport
+function clampToView(x, r) {
+  return clamp(x, r, viewW - r);
 }
 
 window.addEventListener("mousemove", e => {
@@ -351,7 +307,7 @@ window.addEventListener("mousemove", e => {
   for (let s = 1; s <= steps; s++) {
     const x = from.x + (to.x - from.x) * (s / steps);
     const y = from.y + (to.y - from.y) * (s / steps);
-    if (inSnowZone(x, y)) rollBall(x, brushSnow(x, y));
+    if (inSnowZone(y)) rollBall(x, brushSnow(x, y));
     else dropBall();
   }
 });
@@ -366,9 +322,9 @@ document.documentElement.addEventListener("mouseleave", () => {
 /* ------------------------------------------------------------------ *
  *  Stacking
  * ------------------------------------------------------------------ */
-const stackX = s => box.pileLeft + s.u * snowPile.length;
+const stackX = s => s.u * viewW;
 
-// Center height of a tier, measured upward from the top edge of the box
+// Center height of a tier, measured upward from the ground
 function tierHeight(stack, tier) {
   let height = stack.balls[0].r;
   for (let i = 1; i <= tier; i++) {
@@ -401,7 +357,7 @@ function dropBall() {
     target.balls.push(ball);
     ball.offY = tierHeight(target, target.balls.length - 1) - b.r;
   } else {
-    target = { u: (findFreeX(b.x, b.r) - box.pileLeft) / snowPile.length, balls: [ball] };
+    target = { u: findFreeX(b.x, b.r) / viewW, balls: [ball] };
     stacks.push(target);
   }
   ball.offX = b.x - stackX(target);
@@ -415,11 +371,11 @@ function findFreeX(x, r) {
     options.push(stackX(s) - gap, stackX(s) + gap);
   }
   const free = options.filter(o =>
-    o === clampToPile(o, r) &&
+    o === clampToView(o, r) &&
     stacks.every(s => Math.abs(stackX(s) - o) >= s.balls[0].r + r)
   );
   free.sort((a, b) => Math.abs(a - x) - Math.abs(b - x));
-  return free.length ? free[0] : x; // the edge is full, so allow an overlap
+  return free.length ? free[0] : x; // the ground is full, so allow an overlap
 }
 
 function updateStacks(dt) {
@@ -435,9 +391,10 @@ function updateStacks(dt) {
 /* ------------------------------------------------------------------ *
  *  Drawing
  * ------------------------------------------------------------------ */
-function drawFlakes() {
+function drawFlakes(near) {
   ctx.fillStyle = "#fff";
   for (const f of flakes) {
+    if ((f.r >= NEAR_FLAKE) !== near) continue;
     ctx.globalAlpha = f.alpha;
     ctx.beginPath();
     ctx.arc(flakeX(f), f.y, f.r, 0, Math.PI * 2);
@@ -446,19 +403,27 @@ function drawFlakes() {
   ctx.globalAlpha = 1;
 }
 
+function drawGround() {
+  const earth = ctx.createLinearGradient(0, groundY, 0, viewH);
+  earth.addColorStop(0, "#3b322b");
+  earth.addColorStop(1, "#27211d");
+  ctx.fillStyle = earth;
+  ctx.fillRect(0, groundY, viewW, GROUND_HEIGHT);
+}
+
 function drawPile() {
   const n = snowPile.length;
-  const shade = ctx.createLinearGradient(0, box.top - MAX_PILE, 0, box.top);
+  const shade = ctx.createLinearGradient(0, groundY - MAX_PILE, 0, groundY);
   shade.addColorStop(0, "#ffffff");
   shade.addColorStop(1, "#d5dce6");
 
   ctx.fillStyle = shade;
   ctx.beginPath();
-  ctx.moveTo(box.pileLeft, box.top);
+  ctx.moveTo(0, groundY);
   for (let i = 0; i < n; i++) {
-    ctx.lineTo(box.pileLeft + i + 0.5, box.top - snowPile[i]);
+    ctx.lineTo(i + 0.5, groundY - snowPile[i]);
   }
-  ctx.lineTo(box.pileLeft + n, box.top);
+  ctx.lineTo(n, groundY);
   ctx.closePath();
   ctx.fill();
 }
@@ -534,7 +499,7 @@ function drawStacks() {
     let x = 0, y = 0;
     s.balls.forEach((b, tier) => {
       x = stackX(s) + b.offX;
-      y = box.top - tierHeight(s, tier) + b.offY;
+      y = groundY - tierHeight(s, tier) + b.offY;
       drawBall(x, y, b.r, b.angle);
     });
 
@@ -548,24 +513,301 @@ function drawStacks() {
 }
 
 /* ------------------------------------------------------------------ *
+ *  Houses
+ * ------------------------------------------------------------------ */
+function drawHouse(house) {
+  const { w, h, roof } = house;
+  const eave = w / 2 + 12;
+
+  // Work in house units with the origin at the middle of the doorstep
+  ctx.save();
+  ctx.translate(house.u * viewW, groundY);
+  ctx.scale(houseScale, houseScale);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  // Chimney with drifting smoke
+  const chimneyX = w * 0.24, chimneyTop = -h - roof * 0.92;
+  for (let i = 0; i < 5; i++) {
+    const t = (clock / 420 + i / 5 + house.u) % 1;
+    ctx.fillStyle = `rgba(200, 200, 205, ${0.2 * (1 - t) * Math.min(1, t * 6)})`;
+    ctx.beginPath();
+    ctx.arc(chimneyX + 10 + Math.sin(t * 5 + i) * 6 + t * 18, chimneyTop - 6 - t * 75, 5 + t * 12, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = house.trim;
+  ctx.fillRect(chimneyX, chimneyTop, 20, roof * 0.8);
+  ctx.fillStyle = "#f3f6fa";
+  ctx.beginPath();
+  ctx.roundRect(chimneyX - 3, chimneyTop - house.snow * 0.5, 26, house.snow * 0.5 + 1, 3);
+  ctx.fill();
+
+  // Walls with horizontal boards
+  ctx.fillStyle = house.wall;
+  ctx.fillRect(-w / 2, -h, w, h);
+  ctx.fillStyle = house.trim;
+  for (let y = 14; y < h; y += 14) ctx.fillRect(-w / 2, -y, w, 1.5);
+
+  // Roof
+  ctx.fillStyle = house.tiles;
+  ctx.beginPath();
+  ctx.moveTo(-eave, -h + 6);
+  ctx.lineTo(0, -h - roof);
+  ctx.lineTo(eave, -h + 6);
+  ctx.closePath();
+  ctx.fill();
+
+  // Door
+  ctx.fillStyle = house.door;
+  ctx.beginPath();
+  ctx.roundRect(-16, -62, 32, 62, [16, 16, 0, 0]);
+  ctx.fill();
+  ctx.fillStyle = "#ffd98a";
+  ctx.beginPath();
+  ctx.arc(9, -31, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Lit windows
+  drawWindow(-w * 0.31, -h * 0.55, 32, 32);
+  drawWindow(w * 0.31, -h * 0.55, 32, 32);
+  drawWindow(0, -h - roof * 0.32, 24, 24);
+
+  // Snow resting on both slopes of the roof
+  if (house.snow > 0.5) {
+    const t = house.snow;
+    ctx.strokeStyle = "#f3f6fa";
+    ctx.lineWidth = t;
+    ctx.beginPath();
+    ctx.moveTo(-eave, -h + 6 - t / 2);
+    ctx.lineTo(0, -h - roof - t / 2);
+    ctx.lineTo(eave, -h + 6 - t / 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawWindow(x, y, w, h) {
+  const glow = ctx.createRadialGradient(x, y, 4, x, y, w * 1.5);
+  glow.addColorStop(0, "rgba(255, 205, 110, 0.4)");
+  glow.addColorStop(1, "rgba(255, 205, 110, 0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(x - w * 1.5, y - w * 1.5, w * 3, w * 3);
+
+  ctx.fillStyle = "#ffd98a";
+  ctx.fillRect(x - w / 2, y - h / 2, w, h);
+  ctx.strokeStyle = "#f1e7d6";
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(x - w / 2, y - h / 2, w, h);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x, y - h / 2);
+  ctx.lineTo(x, y + h / 2);
+  ctx.moveTo(x - w / 2, y);
+  ctx.lineTo(x + w / 2, y);
+  ctx.stroke();
+}
+
+/* ------------------------------------------------------------------ *
+ *  Cat: sits for a while, then strolls somewhere else on top of the snow
+ * ------------------------------------------------------------------ */
+const FUR = "#dd8a45", FUR_DARK = "#b9682c", FUR_LIGHT = "#fbe9d2";
+
+function updateCat(dt) {
+  if (cat.walking) {
+    cat.x += cat.dir * 0.8 * dt;
+    cat.stride += 0.16 * dt;
+    if ((cat.target - cat.x) * cat.dir <= 0) {
+      cat.walking = false;
+      cat.wait = rand(300, 800);
+    }
+  } else if ((cat.wait -= dt) <= 0) {
+    cat.target = rand(40, viewW - 40);
+    cat.dir = cat.target > cat.x ? 1 : -1;
+    cat.walking = true;
+  }
+
+  // Stand on the average snow height under the paws, sinking in slightly
+  let sum = 0;
+  for (let d = -12; d <= 12; d += 4) sum += groundY - surfaceY(cat.x + d);
+  const height = Math.max(0, sum / 7 - 2);
+  cat.y += (height - cat.y) * (1 - Math.pow(0.85, dt));
+}
+
+function drawCat() {
+  ctx.save();
+  ctx.translate(cat.x, groundY - cat.y);
+  ctx.scale(cat.dir * 1.25, 1.25); // drawn facing right, mirrored when facing left
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  if (cat.walking) drawWalkingCat();
+  else drawSittingCat();
+  ctx.restore();
+}
+
+function drawTail(x1, y1, x2, y2, x3, y3) {
+  ctx.strokeStyle = FUR_DARK;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.quadraticCurveTo(x2, y2, x3, y3);
+  ctx.stroke();
+}
+
+function oval(color, x, y, rx, ry) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawSittingCat() {
+  const sway = Math.sin(clock * 0.04);
+  drawTail(-7, -4, -20, -2, -19 + sway * 3, -15 - sway * 2);
+
+  oval(FUR, -1, -11, 9.5, 11.5);        // haunches
+  oval(FUR, 2, -16, 7, 11);             // chest
+  oval(FUR_LIGHT, 4.5, -13, 4, 8);
+  oval(FUR_LIGHT, 2, -1.5, 3, 2);       // paws
+  oval(FUR_LIGHT, 7, -1.5, 3, 2);
+
+  ctx.strokeStyle = FUR_DARK;           // stripes
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (const y of [-17, -12.5, -8]) {
+    ctx.moveTo(-9 - (y + 17) * 0.1, y);
+    ctx.lineTo(-4.5, y + 1);
+  }
+  ctx.stroke();
+
+  drawCatHead(3, -30);
+}
+
+function drawWalkingCat() {
+  const swing = Math.sin(cat.stride) * 4;
+  drawTail(-13, -16, -23, -18, -22 + Math.sin(clock * 0.06) * 2.5, -31);
+
+  // Legs on the far side are darker, and opposite legs move together
+  ctx.lineWidth = 4;
+  for (const [x, move, color] of [
+    [-8, -swing, FUR_DARK], [11, swing, FUR_DARK], [-11, swing, FUR], [8, -swing, FUR],
+  ]) {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x, -11);
+    ctx.lineTo(x + move, -2);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = FUR;                // body
+  ctx.lineWidth = 12;
+  ctx.beginPath();
+  ctx.moveTo(-9, -15);
+  ctx.lineTo(9, -15.5);
+  ctx.stroke();
+
+  ctx.strokeStyle = FUR_DARK;           // stripes
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (const x of [-8, -3, 2]) {
+    ctx.moveTo(x, -20.5);
+    ctx.lineTo(x - 1, -15);
+  }
+  ctx.stroke();
+
+  drawCatHead(16, -24);
+}
+
+function drawCatHead(x, y) {
+  // Ears
+  for (const side of [-1, 1]) {
+    for (const [color, size] of [[FUR, 1], ["#f2b0a0", 0.5]]) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(x + side * (5 + 3.2 * size), y - 4);
+      ctx.lineTo(x + side * 6.5, y - 6 - 7 * size);
+      ctx.lineTo(x + side * (5 - 3.2 * size), y - 7);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  oval(FUR, x, y, 9, 8);
+  oval(FUR_LIGHT, x + 1, y + 3.6, 5, 3.6);
+
+  ctx.strokeStyle = FUR_DARK;           // forehead stripes
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  for (const d of [-2.5, 0, 2.5]) {
+    ctx.moveTo(x + d, y - 7);
+    ctx.lineTo(x + d * 0.8, y - 4.5);
+  }
+  ctx.stroke();
+
+  // Eyes follow the cursor and blink now and then
+  const blink = clock % 260 < 9;
+  let lookX = 0.5, lookY = 0;
+  if (lastMouse) {
+    const dx = (lastMouse.x - cat.x) * cat.dir;
+    const dy = lastMouse.y - (groundY - cat.y - 36);
+    const len = Math.hypot(dx, dy) || 1;
+    lookX = dx / len;
+    lookY = dy / len;
+  }
+  for (const side of [-1, 1]) {
+    const ex = x + 0.8 + side * 3.6, ey = y - 0.8;
+    if (blink) {
+      ctx.strokeStyle = "#2a1c12";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(ex - 1.6, ey);
+      ctx.lineTo(ex + 1.6, ey);
+      ctx.stroke();
+    } else {
+      oval("#d7ec9a", ex, ey, 2.1, 2.3);
+      oval("#1c1510", ex + lookX * 0.7, ey + lookY * 0.7, 1.1, 1.6);
+    }
+  }
+
+  oval("#d9705f", x + 1, y + 2.4, 1.2, 0.9); // nose
+
+  ctx.strokeStyle = "rgba(255, 250, 240, 0.7)"; // whiskers
+  ctx.lineWidth = 0.6;
+  ctx.beginPath();
+  for (const side of [-1, 1]) {
+    for (const d of [-0.6, 1]) {
+      ctx.moveTo(x + 1 + side * 4, y + 3.4 + d * 0.6);
+      ctx.lineTo(x + 1 + side * 11, y + 3 + d * 2);
+    }
+  }
+  ctx.stroke();
+}
+
+/* ------------------------------------------------------------------ *
  *  Main loop
  * ------------------------------------------------------------------ */
 function frame(now) {
   // dt is 1 at 60fps. The cap avoids a jump after the tab was in the background.
   const dt = lastTime ? Math.min(3, (now - lastTime) / (1000 / 60)) : 1;
   lastTime = now;
+  clock += dt;
 
   updateFlakes(dt);
   settlePile();
   updateStacks(dt);
+  updateCat(dt);
 
+  // Back to front
   ctx.clearRect(0, 0, viewW, viewH);
-  drawFlakes();
+  drawFlakes(false);
+  houses.forEach(drawHouse);
+  drawGround();
   drawPile();
+  drawCat();
   drawStacks();
   if (activeBall) {
-    drawBall(activeBall.x, box.top - activeBall.r, activeBall.r, activeBall.angle);
+    drawBall(activeBall.x, groundY - activeBall.r, activeBall.r, activeBall.angle);
   }
+  drawFlakes(true);
 
   requestAnimationFrame(frame);
 }
@@ -573,21 +815,10 @@ function frame(now) {
 /* ------------------------------------------------------------------ *
  *  Start
  * ------------------------------------------------------------------ */
-// Grow the text field with its content, like the real chat box
-input.addEventListener("input", () => {
-  input.style.height = "auto";
-  input.style.height = input.scrollHeight + "px";
-});
-
-// Clicking anywhere in the box focuses the text field
-promptBox.addEventListener("click", () => input.focus());
-
 window.addEventListener("resize", syncLayout);
-new ResizeObserver(syncLayout).observe(promptBox); // the box also grows while typing
 
 syncLayout();
 flakes = Array.from({ length: FLAKE_COUNT }, () => resetFlake({}, rand(-20, viewH)));
-input.focus();
 requestAnimationFrame(frame);
 </script>
 </body>
